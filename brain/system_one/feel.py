@@ -4,7 +4,7 @@ from ollama import SystemOneChoiceAnswer, systemone
 
 from brain.contracts import Feeling
 
-MODEL = "kev:latest"
+MODEL = "kev:0.8b-mxfp8"
 EMOTIONS = {
     "none": "No clearly identifiable emotion. Use no emotion tag.",
     # Basic emotions
