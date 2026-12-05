@@ -10,9 +10,12 @@ import ollama
 from fishaudio import FishAudio, WebSocketOptions
 from typing_extensions import final
 
+from brain.language.history import append_user
+from brain.language.history import trim_history as _trim_history
 from brain.language.language import stream_sentences
 from brain.language.llm import MODEL as CHAT_MODEL
 from brain.language.llm import stream_tokens
+from brain.language.output_guard import classify, sanitize
 from brain.system_one.feel import analyze
 from voice.api.stream import REFERENCE_ID, TTS_MODEL, Player
 from voice.fish_audio.tag_formatting import tag_formatting
@@ -35,13 +38,17 @@ elif hour < 18:
 else:
     period = "evening"
 
+# 不要用 role=system：这个模型的 chat template 会把 system 块注入到
+# 【最后一条】user 消息里，导致每轮的 prompt 前缀都不同、prefix cache 全废，
+# 每轮都要把整段 prompt（persona + 历史）重新 prefill（~6-12s）。
+# 把 persona 并进第一条 user，前缀就稳定了，后续轮只算新增（~0.2s）。
 messages = [
-    {"role": "system", "content": ani_persona},
     {
         "role": "user",
         "content": (
-            "[Runtime Event: USER_CONNECTED]\n"
-            f"It is now {now:%H:%M}, {period}.\n"
+            ani_persona
+            + "\n\n[Runtime Event: USER_CONNECTED]\n"
+            + f"It is now {now:%H:%M}, {period}.\n"
             "The user has connected. "
             "Initiate a natural conversation."
         ),
@@ -81,24 +88,48 @@ def speak(msgs) -> str:
         first_analyze = True
 
         try:
-            raw: list[str] = []
             for sentence in stream_sentences(stream_tokens(msgs)):
-                raw.append(sentence)
                 # 1. Rocinante 生成出第一句完整句子
                 if first_sentence:
                     stamp("first_sentence_ready")
                     first_sentence = False
 
-                texts.append(sentence)
-
                 said = re.sub(r"\*[^*]*\*", "", sentence).replace("*", "").strip()
-                if not said:
+
+                # 输出守卫：纯标点/符号/无语言内容的退化片段既不进历史也不送
+                # TTS。原始片段用 repr 记录，便于事后排查模型退化。
+                decision = classify(sentence, said)
+                if decision == "reject":
+                    print(
+                        f"[guard] rejected degenerate output: {sentence!r}",
+                        flush=True,
+                    )
+                    continue
+
+                if decision == "silent":
+                    texts.append(sentence)
+                    continue
+
+                # 句尾退化片段（如 line-248 的长英文+Unicode 崩塌）整体能过比例
+                # 检查，这里把尾部垃圾切掉，只保留有效前缀。原始与清理后结果
+                # 都记录，便于排查。
+                clean_sentence = sanitize(sentence)
+                clean_said = sanitize(said)
+                if clean_sentence != sentence or clean_said != said:
+                    print(
+                        "[guard] sanitized: "
+                        f"original={sentence!r} kept={clean_sentence!r}",
+                        flush=True,
+                    )
+
+                texts.append(clean_sentence)
+                if not clean_said:
                     continue
 
                 # 2. Kev 开始分析第一句
                 analyze_start = time.perf_counter()
 
-                feeling = analyze(scene=SCENE, utterance=said)
+                feeling = analyze(scene=SCENE, utterance=clean_said)
 
                 # 3. Kev 完成第一次分析
                 if first_analyze:
@@ -109,12 +140,7 @@ def speak(msgs) -> str:
                     first_analyze = False
 
                 # 4. 交给 TTS 队列
-                text_q.put(tag_formatting(feeling=feeling, text=said))
-
-            # 若所有句子都被丢弃（全是残句/动作），也要给历史一个非空回复，
-            # 否则角色交替断裂，下一轮会像新会话。
-            if not texts and raw:
-                texts.append("".join(raw))
+                text_q.put(tag_formatting(feeling=feeling, text=clean_said))
 
         finally:
             text_q.put(None)
@@ -212,6 +238,17 @@ def wait_for_rocinante() -> None:
         warmup_thread.join()
 
 
+# 每轮都要把整段 prompt 重新 prefill（~170 tok/s），历史越长首句越慢，
+# 所以只保留最近几轮，避免线性增长。
+MAX_HISTORY_MESSAGES = 12  # 约 6 轮对话
+
+
+def trim_history() -> None:
+    """保留第一条（含 persona）+ 最近若干条，且保证角色从 assistant 接上。"""
+    global messages
+    messages = _trim_history(messages, MAX_HISTORY_MESSAGES)
+
+
 def append_assistant(reply: str) -> None:
     # 空回复不能入历史：会让角色交替断裂（user,user / 空 assistant），
     # 直接导致下一轮 400 或模型"像新会话"。
@@ -235,7 +272,8 @@ try:
         # 用户打字, 后台预热
         wait_for_rocinante()
 
-        messages.append({"role": "user", "content": user_input})
+        trim_history()
+        append_user(messages, user_input)
 
         print("Ani:", flush=True)
         answer = speak(messages)
