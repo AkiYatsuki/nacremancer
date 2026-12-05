@@ -1,7 +1,8 @@
 from time import perf_counter
 
-from contracts import Feeling
 from ollama import SystemOneChoiceAnswer, systemone
+
+from brain.contracts import Feeling
 
 MODEL = "kev:latest"
 EMOTIONS = {
@@ -70,7 +71,7 @@ DELIVERY = {
 THRESHOLD = 4
 
 
-def analyze(scene, utterance) -> Feeling:
+def analyze(scene, utterance: str) -> Feeling:
     """
     Analyze emotion and vocal delivery.
     """
