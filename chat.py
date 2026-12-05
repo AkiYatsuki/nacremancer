@@ -1,4 +1,5 @@
 import queue
+import re
 import threading
 import time
 from datetime import datetime
@@ -19,7 +20,7 @@ ani_persona = (Path(__file__).parent / "persona" / "persona.md").read_text(
 )
 
 # analyze() 需要一个场景描述来判定情绪；这里给一句最小的情境。
-SCENE = "Ani, a 22-year-old goth girlfriend, talking with her boyfriend late at night."
+SCENE = "Ani, a 22-year-old goth girlfriend, talking with her boyfriend. "
 
 now = datetime.now()
 hour = now.hour
@@ -46,7 +47,6 @@ messages = [
 ]
 
 client = FishAudio()
-player = Player()
 
 # 预热对话模型，避免第一条回复卡在 ~18s 冷启动
 ollama.chat(
@@ -77,9 +77,12 @@ def speak(msgs) -> str:
     def produce() -> None:
         try:
             for sentence in stream_sentences(stream_tokens(msgs)):
-                texts.append(sentence)
-                feeling = analyze(scene=SCENE, utterance=sentence)
-                text_q.put(tag_formatting(feeling=feeling, text=sentence))
+                texts.append(sentence)  # history 保留原文（含动作），维持模型风格
+                said = re.sub(r"\*[^*]*\*", "", sentence).replace("*", "").strip()
+                if not said:
+                    continue  # 纯动作句（只剩星号）不送 TTS
+                feeling = analyze(scene=SCENE, utterance=said)
+                text_q.put(tag_formatting(feeling=feeling, text=said))
         finally:
             text_q.put(None)
 
@@ -126,13 +129,19 @@ def speak(msgs) -> str:
     producer.start()
     synthesizer.start()
 
-    # 播放段跑在主线程：只消费音频缓冲，不等生成/合成
-    first_play = True
-    while (audio := audio_q.get()) is not None:
-        if first_play:
-            stamp("first_chunk_played")
-            first_play = False
-        player.write(audio)
+    # 播放段跑在主线程：只消费音频缓冲，不等生成/合成。
+    # 一次回复 = 一个 ffplay（Speech Session）；新 ffplay 才能吃新一段 mp3，
+    # 复用上一轮的 ffplay 会卡在上一段 mp3 的结束标记上而不再出声。
+    player = Player()
+    try:
+        first_play = True
+        while (audio := audio_q.get()) is not None:
+            if first_play:
+                stamp("first_chunk_played")
+                first_play = False
+            player.write(audio)
+    finally:
+        player.close()
 
     producer.join()
     synthesizer.join()
@@ -155,5 +164,5 @@ try:
         print("Ani:", flush=True)
         answer = speak(messages)
         messages.append({"role": "assistant", "content": answer})
-finally:
-    player.close()
+except KeyboardInterrupt:
+    pass
