@@ -1,9 +1,11 @@
 from datetime import datetime
 from pathlib import Path
 
+import ollama
 from fishaudio import FishAudio
 
 from brain.language.language import stream_sentences
+from brain.language.llm import MODEL as CHAT_MODEL
 from brain.language.llm import stream_tokens
 from brain.system_one.feel import analyze
 from voice.api.stream import REFERENCE_ID, TTS_MODEL, Player
@@ -34,7 +36,7 @@ messages = [
         "content": (
             "[Runtime Event: USER_CONNECTED]\n"
             f"It is now {now:%H:%M}, {period}.\n"
-            "The user has connected. "
+            "The user has arrived. "
             "Initiate a natural conversation."
         ),
     },
@@ -43,35 +45,41 @@ messages = [
 client = FishAudio()
 player = Player()
 
+# 预热对话模型，避免第一条回复卡在 ~18s 冷启动
+ollama.chat(
+    model=CHAT_MODEL,
+    messages=[{"role": "user", "content": "hi"}],
+    options={"num_predict": 1},
+    keep_alive="30m",
+)
+
 
 def speak(msgs) -> str:
-    """整段先生成，再逐句打 tag，最后统一喂 TTS。
+    """逐句交替：生成一句 → 打 tag → 立刻喂 TTS 出声。
 
-    这样一轮只在开头/结尾各换一次模型（rocinante↔kev），
-    不再每句都换模型；而且 TTS 拿到的是完整句子列表，
-    音频连续输出，不会中途断流。
+    TTS 的 stream_websocket 用后台线程消费这个懒生成器、
+    主线程同时收音频；auto_flush 会在句子停顿后自动 flush，
+    所以每句一生成完就能马上出声，不用等整段生成完。
 
     返回给 history 的是未打 tag 的纯文本。
     """
-    # 1) 先用对话模型把整段生成完（此阶段只有 rocinante 在跑）
-    sentences = list(stream_sentences(stream_tokens(msgs)))
+    texts = []
 
-    # 2) 再用 feel 模型逐句打 tag（此阶段只有 kev 在跑，不中途换模型）
-    tagged = [
-        tag_formatting(feeling=analyze(scene=SCENE, utterance=s), text=s)
-        for s in sentences
-    ]
+    def tagged_texts():
+        for sentence in stream_sentences(stream_tokens(msgs)):
+            texts.append(sentence)
+            feeling = analyze(scene=SCENE, utterance=sentence)
+            yield tag_formatting(feeling=feeling, text=sentence)
 
-    # 3) 文本全部就绪后一次性交给 TTS，连续出音频
     for audio in client.tts.stream_websocket(
-        tagged,
+        tagged_texts(),
         reference_id=REFERENCE_ID,
         model=TTS_MODEL,
         latency="balanced",
     ):
         player.write(audio)
 
-    return "".join(sentences)
+    return "".join(texts)
 
 
 try:
