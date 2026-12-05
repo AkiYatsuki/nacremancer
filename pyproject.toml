@@ -5,4 +5,5 @@ requires-python = ">=3.14"
 dependencies = [
     "fish-audio-sdk",
     "ollama>=0.6.5",
+    "socksio>=1.0.0",
 ]
