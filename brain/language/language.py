@@ -1,6 +1,23 @@
-# llm.py Stream in, sentence by sentence out
-async def stream_sentences(prompt):
+from voice.api.stream import SENTENCE_END
+
+
+def stream_sentences(token_stream):
     """
-    Yield when LLM stream output hits the sentence boundary.
+    Turn a token stream into sentences, yielding on sentence boundaries.
     """
-    return "I look down at you with half-lidded eyes, my cheeks flushed. \"You can't just... do that without warning,\" I say, but there's no real complaint in my voice. If anything, I sound breathless."
+    buf = ""
+    for text in token_stream:
+        buf += text
+        while True:
+            ends = [buf.index(ch) for ch in SENTENCE_END if ch in buf]
+            if not ends:
+                break
+            idx = min(ends)
+            # 把连续的句末标点一起吃掉："..." / "！！" 不应拆成多句
+            end = idx + 1
+            while end < len(buf) and buf[end] in SENTENCE_END:
+                end += 1
+            yield buf[:end]
+            buf = buf[end:]
+    if buf.strip():
+        yield buf

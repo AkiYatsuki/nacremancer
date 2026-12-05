@@ -1,3 +1,11 @@
-# sentence in, stream out
+import ollama
+
+MODEL = "my-rocinante"
 
 
+def stream_tokens(messages):
+    """Yield raw text chunks from the model as they arrive."""
+    for part in ollama.chat(model=MODEL, messages=messages, stream=True):
+        text = part.message.content
+        if text:
+            yield text
