@@ -2,11 +2,13 @@ import queue
 import re
 import threading
 import time
+from asyncio.tasks import wait_for
 from datetime import datetime
 from pathlib import Path
 
 import ollama
 from fishaudio import FishAudio, WebSocketOptions
+from typing_extensions import final
 
 from brain.language.language import stream_sentences
 from brain.language.llm import MODEL as CHAT_MODEL
@@ -20,7 +22,7 @@ ani_persona = (Path(__file__).parent / "persona" / "persona.md").read_text(
 )
 
 # analyze() 需要一个场景描述来判定情绪；这里给一句最小的情境。
-SCENE = "Ani, a 22-year-old goth girlfriend, talking with her boyfriend. "
+SCENE = "You are Ani, a 22-year-old goth girlfriend, talking with her boyfriend. "
 
 now = datetime.now()
 hour = now.hour
@@ -40,7 +42,7 @@ messages = [
         "content": (
             "[Runtime Event: USER_CONNECTED]\n"
             f"It is now {now:%H:%M}, {period}.\n"
-            "The user has arrived. "
+            "The user has connected. "
             "Initiate a natural conversation."
         ),
     },
@@ -75,14 +77,45 @@ def speak(msgs) -> str:
         print(f"[{time.perf_counter() - t0:7.3f}s] {label}", flush=True)
 
     def produce() -> None:
+        first_sentence = True
+        first_analyze = True
+
         try:
+            raw: list[str] = []
             for sentence in stream_sentences(stream_tokens(msgs)):
-                texts.append(sentence)  # history 保留原文（含动作），维持模型风格
+                raw.append(sentence)
+                # 1. Rocinante 生成出第一句完整句子
+                if first_sentence:
+                    stamp("first_sentence_ready")
+                    first_sentence = False
+
+                texts.append(sentence)
+
                 said = re.sub(r"\*[^*]*\*", "", sentence).replace("*", "").strip()
                 if not said:
-                    continue  # 纯动作句（只剩星号）不送 TTS
+                    continue
+
+                # 2. Kev 开始分析第一句
+                analyze_start = time.perf_counter()
+
                 feeling = analyze(scene=SCENE, utterance=said)
+
+                # 3. Kev 完成第一次分析
+                if first_analyze:
+                    stamp(
+                        f"first_analyze_finished "
+                        f"({time.perf_counter() - analyze_start:.3f}s)"
+                    )
+                    first_analyze = False
+
+                # 4. 交给 TTS 队列
                 text_q.put(tag_formatting(feeling=feeling, text=said))
+
+            # 若所有句子都被丢弃（全是残句/动作），也要给历史一个非空回复，
+            # 否则角色交替断裂，下一轮会像新会话。
+            if not texts and raw:
+                texts.append("".join(raw))
+
         finally:
             text_q.put(None)
 
@@ -94,7 +127,7 @@ def speak(msgs) -> str:
             nonlocal first_text
             while (text := text_q.get()) is not None:
                 if first_text:
-                    stamp("first_text_sent")
+                    stamp("first_text_yielded_to_tts")
                     first_text = False
                 yield text
 
@@ -148,10 +181,50 @@ def speak(msgs) -> str:
     return "".join(texts)
 
 
+warmup_thread: threading.Thread | None = None
+
+
+def start_rocinante_warmup() -> None:
+    global warmup_thread
+
+    def warmup() -> None:
+        try:
+            ollama.chat(
+                model=CHAT_MODEL,
+                messages=[{"role": "user", "content": "hi"}],
+                options={"num_predict": 1},
+                keep_alive="30m",
+            )
+            print("[warmup] Rocinante ready", flush=True)
+        except Exception as exc:
+            print(f"[warmup] failed: {exc}", flush=True)
+
+    warmup_thread = threading.Thread(
+        target=warmup,
+        name="rocinante-warmup",
+        daemon=True,
+    )
+    warmup_thread.start()
+
+
+def wait_for_rocinante() -> None:
+    if warmup_thread is not None:
+        warmup_thread.join()
+
+
+def append_assistant(reply: str) -> None:
+    # 空回复不能入历史：会让角色交替断裂（user,user / 空 assistant），
+    # 直接导致下一轮 400 或模型"像新会话"。
+    if reply.strip():
+        messages.append({"role": "assistant", "content": reply})
+
+
 try:
     print("Ani:", flush=True)
     reply = speak(messages)
-    messages.append({"role": "assistant", "content": reply})
+    append_assistant(reply)
+
+    start_rocinante_warmup()
 
     while True:
         try:
@@ -159,10 +232,17 @@ try:
         except EOFError:
             break
 
+        # 用户打字, 后台预热
+        wait_for_rocinante()
+
         messages.append({"role": "user", "content": user_input})
 
         print("Ani:", flush=True)
         answer = speak(messages)
-        messages.append({"role": "assistant", "content": answer})
+        append_assistant(answer)
+
+        # 为下一轮预热
+        start_rocinante_warmup()
+
 except KeyboardInterrupt:
     pass

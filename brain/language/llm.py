@@ -9,7 +9,7 @@ def stream_tokens(messages):
         model=MODEL,
         messages=messages,
         stream=True,
-        options={"num_predict": 120},
+        options={"num_predict": 300},
     ):
         text = part.message.content
         if text:

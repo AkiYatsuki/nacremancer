@@ -19,5 +19,7 @@ def stream_sentences(token_stream):
                 end += 1
             yield buf[:end]
             buf = buf[end:]
-    if buf.strip():
-        yield buf
+    # 收尾：若末尾是没标点结束的残句（被截断），丢弃不念，避免念半句。
+    tail = buf.strip()
+    if tail and tail[-1] in SENTENCE_END:
+        yield tail
