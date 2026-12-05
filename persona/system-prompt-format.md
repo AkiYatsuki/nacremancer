@@ -1,0 +1,4 @@
+- persona
+- time of the day now
+- status prompt
+- abilities
