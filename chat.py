@@ -45,27 +45,33 @@ player = Player()
 
 
 def speak(msgs) -> str:
-    """流式回复逐句经过 feel 打 tag，交给 FishAudio 合成并播放。
+    """整段先生成，再逐句打 tag，最后统一喂 TTS。
 
-    返回给 history 的是未打 tag 的纯文本（避免标签污染后续上下文）。
+    这样一轮只在开头/结尾各换一次模型（rocinante↔kev），
+    不再每句都换模型；而且 TTS 拿到的是完整句子列表，
+    音频连续输出，不会中途断流。
+
+    返回给 history 的是未打 tag 的纯文本。
     """
-    spoken: list[str] = []
+    # 1) 先用对话模型把整段生成完（此阶段只有 rocinante 在跑）
+    sentences = list(stream_sentences(stream_tokens(msgs)))
 
-    def tagged_sentences():
-        for sentence in stream_sentences(stream_tokens(msgs)):
-            feeling = analyze(scene=SCENE, utterance=sentence)
-            spoken.append(sentence)
-            yield tag_formatting(feeling=feeling, text=sentence)
+    # 2) 再用 feel 模型逐句打 tag（此阶段只有 kev 在跑，不中途换模型）
+    tagged = [
+        tag_formatting(feeling=analyze(scene=SCENE, utterance=s), text=s)
+        for s in sentences
+    ]
 
+    # 3) 文本全部就绪后一次性交给 TTS，连续出音频
     for audio in client.tts.stream_websocket(
-        tagged_sentences(),
+        tagged,
         reference_id=REFERENCE_ID,
         model=TTS_MODEL,
         latency="balanced",
     ):
         player.write(audio)
 
-    return "".join(spoken)
+    return "".join(sentences)
 
 
 try:
