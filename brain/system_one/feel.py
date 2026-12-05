@@ -112,8 +112,8 @@ def analyze(scene, utterance: str) -> Feeling:
         keep_alive="30m",
     )
 
-    print(f"Inference: {perf_counter() - t0:.3f}s")
-    print("Usage:", response.usage)
+    print(f"Kev inference: {perf_counter() - t0:.3f}s")
+    print("Kev usage:", response.usage, flush=True)
 
     emotion = response.answers["emotion"]
     delivery = response.answers["delivery"]
