@@ -1,16 +1,20 @@
 from datetime import datetime
 from pathlib import Path
 
-from ollama import chat
+from fishaudio import FishAudio
 
-CHAT_MODEL = "my-rocinante"
+from brain.language.language import stream_sentences
+from brain.language.llm import stream_tokens
+from brain.system_one.feel import analyze
+from voice.api.stream import REFERENCE_ID, TTS_MODEL, Player
+from voice.fish_audio.tag_formatting import tag_formatting
+
 ani_persona = (Path(__file__).parent / "persona" / "persona.md").read_text(
     encoding="utf-8"
 )
 
-# NOTE: 该模型的 chat template 只有在存在 user turn 时才会把 system
-# 拼进 [INST]...[/INST]；只发 system 会得到空 prompt，模型退化为续写。
-# 所以任何一次调用（包括主动开场）都必须携带一个 user 消息作为事件载体。
+# analyze() 需要一个场景描述来判定情绪；这里给一句最小的情境。
+SCENE = "Ani, a 22-year-old goth girlfriend, talking with her boyfriend late at night."
 
 now = datetime.now()
 hour = now.hour
@@ -36,37 +40,49 @@ messages = [
     },
 ]
 
-
-def stream_reply(messages) -> str:
-    """流式获取回复：边打印边拼接，返回完整文本。"""
-    parts = []
-    for chunk in chat(model=CHAT_MODEL, messages=messages, stream=True):
-        piece = chunk.message.content or ""
-        if piece:
-            parts.append(piece)
-            print(piece, end="", flush=True)
-    print()
-    return "".join(parts)
+client = FishAudio()
+player = Player()
 
 
-print("Ani: ", end="", flush=True)
-init_content = stream_reply(messages)
-if not init_content:
-    raise ValueError("LLM returned empty greeting")
+def speak(msgs) -> str:
+    """流式回复逐句经过 feel 打 tag，交给 FishAudio 合成并播放。
 
-messages.append({"role": "assistant", "content": init_content})
+    返回给 history 的是未打 tag 的纯文本（避免标签污染后续上下文）。
+    """
+    spoken: list[str] = []
 
-while True:
-    try:
-        user_input = input("You: ")
-    except EOFError:
-        break
+    def tagged_sentences():
+        for sentence in stream_sentences(stream_tokens(msgs)):
+            feeling = analyze(scene=SCENE, utterance=sentence)
+            spoken.append(sentence)
+            yield tag_formatting(feeling=feeling, text=sentence)
 
-    messages.append({"role": "user", "content": user_input})
+    for audio in client.tts.stream_websocket(
+        tagged_sentences(),
+        reference_id=REFERENCE_ID,
+        model=TTS_MODEL,
+        latency="balanced",
+    ):
+        player.write(audio)
 
-    print("Ani: ", end="", flush=True)
-    answer = stream_reply(messages)
-    if not answer:
-        raise ValueError("LLM returned empty answer")
+    return "".join(spoken)
 
-    messages.append({"role": "assistant", "content": answer})
+
+try:
+    print("Ani:", flush=True)
+    reply = speak(messages)
+    messages.append({"role": "assistant", "content": reply})
+
+    while True:
+        try:
+            user_input = input("You: ")
+        except EOFError:
+            break
+
+        messages.append({"role": "user", "content": user_input})
+
+        print("Ani:", flush=True)
+        answer = speak(messages)
+        messages.append({"role": "assistant", "content": answer})
+finally:
+    player.close()
