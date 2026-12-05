@@ -16,7 +16,7 @@ from fishaudio import FishAudio
 MODEL = "ani"
 PROMPT = "你好，请介绍一下你自己。"
 REFERENCE_ID = "98655a12fa944e26b274c535e5e03842"
-TTS_MODEL = "s2.1-pro-free"
+TTS_MODEL = "s3-pro-free"
 
 # 中文句末标点，用于把 token 流切成句子
 SENTENCE_END = "。！？!?.;；\n"
