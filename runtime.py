@@ -2,7 +2,7 @@ import asyncio
 
 from brain.language.language import stream_sentences
 from brain.system_one.feel import analyze
-from voice.tag_formatting import tag_formatting
+from voice.fish_audio.tag_formatting import tag_formatting
 
 
 async def main():
