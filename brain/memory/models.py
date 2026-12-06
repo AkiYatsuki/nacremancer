@@ -93,3 +93,26 @@ class MemoryRecord:
             "importance": self.importance,
             "last_recalled_at": self.last_recalled_at,
         }
+
+
+@dataclass(frozen=True)
+class MemoryResult:
+    """A retrieved memory plus the sources that justify it (§6.2, §9)."""
+
+    memory: MemoryRecord
+    sources: tuple[MemorySource, ...] = ()
+    score: float = 0.0
+
+    def as_dict(self) -> dict:
+        return {
+            "memory": self.memory.as_dict(),
+            "sources": [
+                {
+                    "message_id": s.message_id,
+                    "role_at_source": s.role_at_source,
+                    "evidence_note": s.evidence_note,
+                }
+                for s in self.sources
+            ],
+            "score": self.score,
+        }

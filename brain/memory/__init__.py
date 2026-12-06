@@ -10,11 +10,12 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-from brain.memory import writer
+from brain.memory import retrieval, writer
 from brain.memory.models import (
     ROLES,
     MemoryCandidate,
     MemoryRecord,
+    MemoryResult,
     MemorySource,
     MessageRecord,
     SessionRecord,
@@ -25,6 +26,7 @@ __all__ = [
     "Memory",
     "MemoryCandidate",
     "MemoryRecord",
+    "MemoryResult",
     "MemorySource",
     "MessageRecord",
     "SessionRecord",
@@ -76,6 +78,14 @@ class Memory:
 
     def get_memory_sources(self, memory_id: str) -> list[MemorySource]:
         return self._store.get_memory_sources(memory_id)
+
+    def recall(self, query: str, limit: int = 5) -> list[MemoryResult]:
+        """Return relevant memories with source metadata (§9)."""
+        return retrieval.recall(self._store, query, limit, now=self._now())
+
+    def rebuild_index(self) -> None:
+        """Rebuild the keyword index from stored memories (§6.1)."""
+        retrieval.rebuild_index(self._store)
 
     def get_session(self, session_id: str) -> SessionRecord | None:
         return self._store.get_session(session_id)

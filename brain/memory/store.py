@@ -12,7 +12,7 @@ from pathlib import Path
 from brain.memory.models import MemoryRecord, MemorySource, MessageRecord, SessionRecord
 
 # Bump when a migration is added; each entry upgrades v(n) -> v(n+1).
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 _MIGRATIONS: dict[int, list[str]] = {
     1: [
@@ -68,6 +68,37 @@ _MIGRATIONS: dict[int, list[str]] = {
         "CREATE INDEX IF NOT EXISTS idx_memories_kind ON memories(kind, status)",
         "CREATE INDEX IF NOT EXISTS idx_memory_sources_message "
         "ON memory_sources(message_id)",
+    ],
+    3: [
+        """
+        CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts USING fts5(
+            content, subject,
+            content='memories',
+            content_rowid='rowid'
+        )
+        """,
+        """
+        CREATE TRIGGER IF NOT EXISTS memories_ai AFTER INSERT ON memories BEGIN
+            INSERT INTO memory_fts(rowid, content, subject)
+            VALUES (new.rowid, new.content, new.subject);
+        END
+        """,
+        """
+        CREATE TRIGGER IF NOT EXISTS memories_ad AFTER DELETE ON memories BEGIN
+            INSERT INTO memory_fts(memory_fts, rowid, content, subject)
+            VALUES ('delete', old.rowid, old.content, old.subject);
+        END
+        """,
+        """
+        CREATE TRIGGER IF NOT EXISTS memories_au
+        AFTER UPDATE OF content, subject ON memories BEGIN
+            INSERT INTO memory_fts(memory_fts, rowid, content, subject)
+            VALUES ('delete', old.rowid, old.content, old.subject);
+            INSERT INTO memory_fts(rowid, content, subject)
+            VALUES (new.rowid, new.content, new.subject);
+        END
+        """,
+        "INSERT INTO memory_fts(memory_fts) VALUES ('rebuild')",
     ],
 }
 
@@ -205,6 +236,40 @@ class Store:
             (memory_id,),
         ).fetchall()
         return [MemorySource(**dict(row)) for row in rows]
+
+    # -- full-text index ---------------------------------------------------
+
+    def rebuild_memory_fts(self) -> None:
+        """Rebuild the FTS index from the stored memories (§6.1)."""
+        with self._conn:
+            self._conn.execute("INSERT INTO memory_fts(memory_fts) VALUES ('rebuild')")
+
+    def search_memory_fts(
+        self, match: str, limit: int
+    ) -> list[tuple[MemoryRecord, float]]:
+        """Return ``(memory, bm25)`` pairs, best match first."""
+        rows = self._conn.execute(
+            "SELECT m.id, m.kind, m.content, m.subject, m.confidence, m.status, "
+            "m.recorded_at, m.valid_from, m.valid_until, m.importance, "
+            "m.last_recalled_at, bm25(memory_fts) AS rank "
+            "FROM memory_fts JOIN memories m ON m.rowid = memory_fts.rowid "
+            "WHERE memory_fts MATCH ? ORDER BY rank LIMIT ?",
+            (match, limit),
+        ).fetchall()
+        return [
+            (
+                MemoryRecord(**{key: row[key] for key in row.keys() if key != "rank"}),
+                row["rank"],
+            )
+            for row in rows
+        ]
+
+    def touch_recalled(self, memory_id: str, at: str) -> None:
+        with self._conn:
+            self._conn.execute(
+                "UPDATE memories SET last_recalled_at = ? WHERE id = ?",
+                (at, memory_id),
+            )
 
     # -- maintenance -------------------------------------------------------
 
