@@ -4,7 +4,7 @@
 
 ### Issue tracker
 
-Issues and specs live as markdown files under `.scratch/<feature>/` (local-markdown tracker; the repo has no remote). See `docs/agents/issue-tracker.md`.
+Issues and specs live as GitHub issues in `AkiYatsuki/ani-forge` (uses the `gh` CLI). See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 
