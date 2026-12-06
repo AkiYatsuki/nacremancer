@@ -73,6 +73,7 @@ def validate_candidate(store: Store, candidate: MemoryCandidate) -> list[MemoryS
                 message_id=message.id,
                 role_at_source=message.role,
                 evidence_note=candidate.evidence_note,
+                session_id=message.session_id,
             )
         )
     return sources

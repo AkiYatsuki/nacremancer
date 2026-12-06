@@ -6,6 +6,8 @@ the items, and stops once the token budget is spent so the stable persona
 prefix and the current user message keep room to breathe.
 """
 
+import math
+
 from brain.memory.models import MemoryResult
 from brain.memory.session import WorkingState
 
@@ -21,14 +23,56 @@ _FOOTER = "\n</recalled_context>"
 _SECTION_SEPARATOR = "\n\n"
 
 
-def approx_tokens(text: str) -> int:
-    """Cheap token estimate (~4 chars/token) used when no tokenizer is given."""
-    return max(1, (len(text) + 3) // 4)
+# Script-aware token estimate (MEMORY.md §7: measure the real budget).
+#
+# Calibrated against the active runtime model (``my-rocinante:latest`` over
+# Ollama) by comparing ``prompt_eval_count`` for a fixed base prompt with and
+# without a sample appended. Each ratio is tokens per character:
+#
+#   * ASCII / English:  0.235 - 0.247 tok/char  (~4.0 - 4.3 chars/token)
+#   * CJK (Chinese):    0.930 - 1.038 tok/char  (~0.96 - 1.08 chars/token)
+#
+# A flat ``chars / 4`` badly undercounts CJK by ~4x, so a Chinese memory block
+# slips past the budget. We bill CJK per character and ASCII at the measured
+# English rate, rounding up so the estimate errs on the safe (over) side.
+_ASCII_TOKENS_PER_CHAR = 0.25
+_CJK_TOKENS_PER_CHAR = 1.04
+
+
+def _is_cjk(char: str) -> bool:
+    """True for CJK ideographs, kana, hangul and CJK/fullwidth punctuation."""
+    code = ord(char)
+    return (
+        0x3000 <= code <= 0x303F  # CJK punctuation
+        or 0x3040 <= code <= 0x30FF  # hiragana + katakana
+        or 0x3400 <= code <= 0x4DBF  # CJK extension A
+        or 0x4E00 <= code <= 0x9FFF  # CJK unified ideographs
+        or 0xAC00 <= code <= 0xD7AF  # hangul syllables
+        or 0xF900 <= code <= 0xFAFF  # CJK compatibility ideographs
+        or 0xFF00 <= code <= 0xFFEF  # fullwidth forms
+    )
+
+
+def estimate_tokens(text: str) -> int:
+    """Script-aware token estimate: CJK is ~1 token/char, ASCII ~1 per 4."""
+    cjk = sum(1 for char in text if _is_cjk(char))
+    other = len(text) - cjk
+    tokens = cjk * _CJK_TOKENS_PER_CHAR + other * _ASCII_TOKENS_PER_CHAR
+    return max(1, math.ceil(tokens))
+
+
+# Backwards-compatible alias for callers that used the old name.
+approx_tokens = estimate_tokens
 
 
 def _source_label(result: MemoryResult) -> str:
-    ids = ", ".join(source.message_id for source in result.sources)
-    return ids or "unknown"
+    labels = []
+    for source in result.sources:
+        if source.session_id:
+            labels.append(f"{source.session_id}/msg-{source.message_id}")
+        else:
+            labels.append(source.message_id)
+    return ", ".join(labels) or "unknown"
 
 
 def _format_item(result: MemoryResult) -> str:
@@ -65,7 +109,7 @@ def build_recalled_context(
     results: list[MemoryResult],
     *,
     token_budget: int = 300,
-    count_tokens=approx_tokens,
+    count_tokens=estimate_tokens,
     recent_messages: list[dict] | None = None,
 ) -> str:
     """Render at most ``token_budget`` tokens of labelled recall context."""
@@ -102,7 +146,7 @@ def inject_recall(
     results: list[MemoryResult],
     *,
     token_budget: int = 300,
-    count_tokens=approx_tokens,
+    count_tokens=estimate_tokens,
     session_state: WorkingState | None = None,
 ) -> list[dict]:
     """Return a copy of ``messages`` with recall as a dedicated prompt section.

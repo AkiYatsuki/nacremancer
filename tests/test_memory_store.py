@@ -10,6 +10,7 @@ import unittest
 from pathlib import Path
 
 from brain.memory import Memory
+from brain.memory.models import MemoryCandidate
 from session.session import Session
 
 TRICKY = 'line1\nline2\t\ttabs  unicode: 你好 🎧 null-safe "quotes" \\back'
@@ -62,6 +63,21 @@ class TestArchiveRoundTrip(unittest.TestCase):
 
         with Memory(self.db) as m:
             self.assertEqual(len(m.get_messages("s")), 80)
+
+    def test_memory_sources_carry_session_id(self):
+        with Memory(self.db) as m:
+            msg = m.record_message("session-7", "user", "hello")
+            memory_id = m.remember(
+                MemoryCandidate(
+                    kind="episode",
+                    content="A greeting.",
+                    source_message_ids=[msg],
+                )
+            )
+            source = m.get_memory_sources(memory_id)[0]
+
+        self.assertEqual(source.message_id, msg)
+        self.assertEqual(source.session_id, "session-7")
 
     def test_backup_and_export(self):
         with Memory(self.db) as m:
