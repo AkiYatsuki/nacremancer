@@ -62,9 +62,9 @@ CASES: list[dict[str, str]] = [
     },
     {
         "name": "persona",
-        "memory": "Ani is a goth girlfriend persona.",
-        "message": "Ani is a goth girlfriend",
-        "keyword": "goth girlfriend persona",
+        "memory": "Ani is a goth companion persona.",
+        "message": "Ani is a goth companion",
+        "keyword": "goth companion persona",
         "paraphrase": "how should the companion sound?",
         "abstain": "tectonic subduction zone",
     },

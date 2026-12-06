@@ -40,7 +40,7 @@ from brain.memory.models import (  # noqa: E402
 )
 from session.history import append_user  # noqa: E402
 
-PERSONA = "You are Ani, a 22-year-old goth girlfriend. " + (
+PERSONA = "You are Ani, a 22-year-old goth woman. " + (
     "You talk in short, dry, affectionate sentences. " * 40
 )
 USER_TURNS = [

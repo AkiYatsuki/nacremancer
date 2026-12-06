@@ -7,13 +7,13 @@ predicts from an utterance.
 
 ## Environment
 
-| field | value |
-|-------|-------|
-| model | `kev:0.8b-mxfp8` (`MODEL` in `brain/system_one/feel.py`) |
-| ollama | 0.40.21 |
-| API | `ollama.systemone` (`POST /v1/systemone`) |
-| label space | `EMOTIONS` keys in `feel.py` (do not invent new labels) |
-| `select_dominant` | `THRESHOLD = 4`, `max_emo = 2` |
+| field             | value                                                    |
+| ----------------- | -------------------------------------------------------- |
+| model             | `kev:0.8b-mxfp8` (`MODEL` in `brain/system_one/feel.py`) |
+| ollama            | 0.40.21                                                  |
+| API               | `ollama.systemone` (`POST /v1/systemone`)                |
+| label space       | `EMOTIONS` keys in `feel.py` (do not invent new labels)  |
+| `select_dominant` | `THRESHOLD = 4`, `max_emo = 2`                           |
 
 ## Prompt (emotion question)
 
@@ -24,14 +24,16 @@ Choose none when no clear emotion is expressed.
 ```
 
 `criteria`: the `EMOTIONS` table. Scene was held constant across probes
-(`"Ani, a 22-year-old goth girlfriend, talking with her boyfriend late at night"`).
+(`"Ani, a 22-year-old goth woman, talking with the user late at night"`).
+(The original probes used an older scene that hardcoded a relationship; that
+wording was later neutralized so the scene no longer presumes a relationship.)
 
 ## Findings
 
 ### F1 — clear negative emotion scored as `none`
 
-| input | expected (from EMOTIONS) | actual |
-|-------|--------------------------|--------|
+| input                                    | expected (from EMOTIONS)         | actual |
+| ---------------------------------------- | -------------------------------- | ------ |
 | `"I want to break something right now."` | `angry` / `frustrated` / `upset` | `none` |
 
 Observation: an explicitly aggressive utterance is labelled `none`. Hypothesis:
@@ -43,13 +45,13 @@ toward abstaining on anger. Suspect model capability and/or instruction wording,
 
 Three scene encodings produced identical labels on the same utterances:
 
-| encoding | `"happy to see you"` | `"break something"` | `"good night"` |
-|----------|----------------------|---------------------|----------------|
-| `str` | happy | none | none |
-| `dict` (desc+time+turns) | happy | none | none |
-| `SceneContext` dataclass | happy | none | none |
+| encoding                 | `"happy to see you"` | `"break something"` | `"good night"` |
+| ------------------------ | -------------------- | ------------------- | -------------- |
+| `str`                    | happy                | none                | none           |
+| `dict` (desc+time+turns) | happy                | none                | none           |
+| `SceneContext` dataclass | happy                | none                | none           |
 
-Conclusion: for this model, the scene's *shape* is not what moves the label.
+Conclusion: for this model, the scene's _shape_ is not what moves the label.
 Do not attribute emotion errors to how scene is packaged.
 
 ## Suggested next steps (not yet done)
@@ -70,7 +72,7 @@ from brain.system_one.feel import EMOTIONS, DELIVERY, MODEL
 
 systemone(
     model=MODEL,
-    state={"scene": "Ani, a 22-year-old goth girlfriend, talking with her boyfriend late at night",
+    state={"scene": "Ani, a 22-year-old goth woman, talking with the user late at night",
            "context": {}, "current utterance": "I want to break something right now."},
     questions={
         "emotion": {"type": "choice", "instructions": "...", "criteria": EMOTIONS},
