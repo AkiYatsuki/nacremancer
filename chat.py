@@ -2,6 +2,7 @@ import queue
 import re
 import threading
 import time
+import uuid
 from asyncio.tasks import wait_for
 from datetime import datetime
 from pathlib import Path
@@ -14,6 +15,8 @@ from brain.language.language import stream_sentences
 from brain.language.llm import MODEL as CHAT_MODEL
 from brain.language.llm import stream_tokens
 from brain.language.output_guard import classify, sanitize
+from brain.memory import Memory
+from brain.memory.context import inject_recall
 from brain.system_one.feel import analyze
 from session.session import Session
 from timing import ENABLED as TIMING
@@ -56,6 +59,35 @@ session = Session(
     ),
     scene_description=SCENE,
 )
+
+# Memory is best-effort: chat keeps working if the archive is unavailable.
+try:
+    memory = Memory()
+    memory_session_id = f"session-{uuid.uuid4().hex[:12]}"
+except Exception:
+    memory = None
+    memory_session_id = None
+
+
+def _record(role: str, content: str) -> None:
+    if memory is None or not content.strip():
+        return
+    try:
+        memory.record_message(memory_session_id, role, content)
+    except Exception:
+        pass
+
+
+def _prompt_with_recall(messages: list[dict], query: str) -> list[dict]:
+    """Archive the user turn, then inject relevant episodes within budget."""
+    if memory is None:
+        return messages
+    _record("user", query)
+    try:
+        return inject_recall(messages, memory.recall(query))
+    except Exception:
+        return messages
+
 
 client = FishAudio()
 
@@ -216,6 +248,7 @@ try:
     print("Ani:", flush=True)
     reply = speak(session.messages, session.scene())
     session.add_assistant(reply)
+    _record("assistant", reply)
 
     while True:
         try:
@@ -227,8 +260,10 @@ try:
         session.add_user(user_input)
 
         print("Ani:", flush=True)
-        answer = speak(session.messages, session.scene())
+        prompt = _prompt_with_recall(session.messages, user_input)
+        answer = speak(prompt, session.scene())
         session.add_assistant(answer)
+        _record("assistant", answer)
 
 except KeyboardInterrupt:
     pass
