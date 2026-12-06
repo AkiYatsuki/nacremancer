@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 from brain.memory import Memory
-from brain.memory.extract import propose_episodes
+from brain.memory.extract import min_episode_chars, propose_episodes
 
 
 class TestExtraction(unittest.TestCase):
@@ -85,6 +85,38 @@ class TestExtraction(unittest.TestCase):
         linked = self.mem.get_memory_links(reflection_id)
         self.assertEqual(len(linked), 2)
         self.assertTrue(all(record.kind == "episode" for record in linked))
+
+    # -- script-aware salience gate (#16) ---------------------------------
+
+    def test_short_chinese_turn_becomes_episode(self) -> None:
+        chinese = "我最近在做一个语音助手项目"  # 13 chars, ordinary Chinese sentence
+        self._record("s1", "user", chinese)
+
+        created = self.mem.extract_session("s1")
+
+        self.assertEqual(len(created), 1)
+        self.assertEqual(self.mem.get_memory(created[0]).content, chinese)
+
+    def test_short_chinese_filler_is_still_gated(self) -> None:
+        self._record("s1", "user", "嗯，好")
+
+        self.assertEqual(self.mem.extract_session("s1"), [])
+
+    def test_short_latin_turn_is_still_gated(self) -> None:
+        self._record("s1", "user", "ok sounds good")
+
+        self.assertEqual(self.mem.extract_session("s1"), [])
+
+    def test_threshold_scales_by_script(self) -> None:
+        self.assertEqual(min_episode_chars("ok sounds good"), 32)
+        self.assertEqual(min_episode_chars("我最近在做一个语音助手项目"), 12)
+        self.assertEqual(min_episode_chars(""), 32)
+        self.assertEqual(min_episode_chars("好的", min_chars=8), 8)
+
+    def test_chinese_episode_that_is_too_short_is_gated(self) -> None:
+        self._record("s1", "user", "今天累")
+
+        self.assertEqual(self.mem.extract_session("s1"), [])
 
 
 if __name__ == "__main__":
