@@ -3,6 +3,7 @@ from time import perf_counter
 from ollama import SystemOneChoiceAnswer, systemone
 
 from brain.contracts import Feeling
+from timing import stamp
 
 MODEL = "kev:0.8b-mxfp8"
 EMOTIONS = {
@@ -112,8 +113,7 @@ def analyze(scene, utterance: str) -> Feeling:
         keep_alive="30m",
     )
 
-    print(f"Kev inference: {perf_counter() - t0:.3f}s")
-    print("Kev usage:", response.usage, flush=True)
+    stamp(f"kev_inference (usage={response.usage})", since=t0)
 
     emotion = response.answers["emotion"]
     delivery = response.answers["delivery"]

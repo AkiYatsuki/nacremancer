@@ -1,4 +1,8 @@
+from time import perf_counter
+
 import ollama
+
+from timing import stamp
 
 MODEL = "my-rocinante"
 
@@ -6,6 +10,7 @@ MODEL = "my-rocinante"
 def stream_tokens(messages):
     """Yield raw text chunks from the model as they arrive."""
     final = None
+    t0 = perf_counter()
     for part in ollama.chat(
         model=MODEL,
         messages=messages,
@@ -30,16 +35,18 @@ def stream_tokens(messages):
             yield text
 
     # Usage/timing live only on the final streaming chunk; log that one.
+    # 受 ANI_TIMING 开关控制，格式与 chat.py / feel.py 一致。
+    # 字段多，续行缩进对齐，避免单行过长。
     if final is not None:
-        print(
-            "Rocinante usage: "
-            f"prompt_eval_count={final.prompt_eval_count} "
+        stamp(
+            "rocinante_usage\n"
+            f"    prompt_eval_count={final.prompt_eval_count} "
             f"eval_count={final.eval_count} "
             f"done={final.done} "
-            f"done_reason={final.done_reason} "
-            f"total_duration={final.total_duration} "
-            f"load_duration={final.load_duration} "
-            f"prompt_eval_duration={final.prompt_eval_duration} "
+            f"done_reason={final.done_reason}\n"
+            f"    total_duration={final.total_duration} "
+            f"load_duration={final.load_duration}\n"
+            f"    prompt_eval_duration={final.prompt_eval_duration} "
             f"eval_duration={final.eval_duration}",
-            flush=True,
+            since=t0,
         )
