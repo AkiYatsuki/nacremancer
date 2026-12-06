@@ -17,8 +17,21 @@ from brain.memory.store import Store
 
 _WORD = re.compile(r"\w+", re.UNICODE)
 
+# Common English function words add noise to an OR-query (they match nearly
+# every memory). Dropping them keeps keyword recall precise; content words
+# and CJK tokens pass through unchanged.
+_STOPWORDS = frozenset(
+    "a an and are as at be been by did do does for from how i in is it its "
+    "me my of on or our she that the their them they this those to us was we "
+    "were what when where which who why you your".split()
+)
+
 # Reciprocal-rank-fusion constant (§6.2): dampens the weight of deep ranks.
 _RRF_K = 60
+
+# Below this cosine similarity, a semantic neighbour is treated as noise so
+# recall can abstain instead of returning a false memory (§2.6).
+MIN_SEMANTIC_SIMILARITY = 0.3
 
 
 class Embedder(Protocol):
@@ -42,6 +55,8 @@ class HashingEmbedder:
     def embed(self, text: str) -> list[float]:
         vector = [0.0] * self.dim
         for token in _WORD.findall((text or "").lower()):
+            if token in _STOPWORDS:
+                continue
             digest = hashlib.blake2b(token.encode("utf-8"), digest_size=8).digest()
             value = int.from_bytes(digest, "big")
             index = value % self.dim
@@ -52,7 +67,9 @@ class HashingEmbedder:
 
 def _fts_query(query: str) -> str:
     """Turn free text into a safe FTS5 OR-query."""
-    words = _WORD.findall(query or "")
+    words = [
+        word for word in _WORD.findall(query or "") if word.lower() not in _STOPWORDS
+    ]
     return " OR ".join(f'"{word}"' for word in words)
 
 
@@ -118,7 +135,12 @@ def rebuild_semantic_index(store: Store, embedder: Embedder, updated_at: str) ->
 
 
 def _search_semantic(
-    store: Store, query: str, embedder: Embedder, limit: int
+    store: Store,
+    query: str,
+    embedder: Embedder,
+    limit: int,
+    *,
+    min_similarity: float = MIN_SEMANTIC_SIMILARITY,
 ) -> list[MemoryResult]:
     query_vector = _normalize(embedder.embed(query))
     if not query_vector:
@@ -131,7 +153,7 @@ def _search_semantic(
             continue
         similarity = sum(a * b for a, b in zip(query_vector, vector))
         record = store.get_memory(memory_id)
-        if record is not None:
+        if record is not None and similarity >= min_similarity:
             scored.append((similarity, record))
 
     scored.sort(key=lambda item: item[0], reverse=True)
