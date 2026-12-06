@@ -63,8 +63,9 @@ def render_relationship_context(
         return (
             f"No relationship between Ani and {name} has formed yet. "
             f"Treat {name} as someone Ani is still getting to know: do not "
-            "assume closeness, romance, or any established bond, and do not "
-            "invent feelings or familiarity."
+            "assume closeness, romance, or any established bond. Do not "
+            "invent feelings, familiarity, a shared past, a meeting story, "
+            "or prior conversations that are not in this context."
         )
 
     lines = [
@@ -115,7 +116,8 @@ def render_relationship_context(
     lines.append(
         "These are Ani's internal feelings and estimates, not the target's "
         "confirmed state; do not present them as mutual facts or assert any "
-        "relationship type that is not listed above."
+        "relationship type that is not listed above. Do not invent a shared "
+        "past or conversations beyond what is listed."
     )
     return "\n".join(lines)
 
@@ -186,15 +188,29 @@ def relationship_context(
     return render_relationship_context(record, display_name=display_name)
 
 
+def _latest_user_index(messages: list[dict]) -> int | None:
+    for index in range(len(messages) - 1, -1, -1):
+        if messages[index].get("role") == "user":
+            return index
+    return None
+
+
 def inject_relationship_context(
     messages: list[dict],
     context: str,
 ) -> list[dict]:
-    """Return a new message list with ``context`` appended as an instruction.
+    """Return a new message list carrying ``context`` without breaking roles.
 
-    The input list and its messages are left untouched. Injecting the same
-    context twice is a no-op after the first call, so callers can be relaxed
-    about re-entry without stacking duplicate instructions.
+    This model's chat template requires strict ``user``/``assistant``
+    alternation and only allows an initial system message
+    (``doc/KnownPitfalls.md`` #1, #2), so a standalone section cannot be added.
+    The relationship block is fused into the most recent *assistant* turn just
+    before the current user message, matching how recall is carried. When no
+    assistant turn exists yet (for example the opening greeting), it is fused
+    into the seed user message instead.
+
+    The input list and its messages are left untouched, and injecting the same
+    context twice is a no-op after the first call.
     """
     payload = f"{RELATIONSHIP_CONTEXT_HEADER}\n{context}".strip()
     result = [dict(message) for message in messages]
@@ -204,7 +220,29 @@ def inject_relationship_context(
         if isinstance(content, str) and payload in content:
             return result
 
-    result.append({"role": "user", "content": payload})
+    if not result:
+        result.append({"role": "user", "content": payload})
+        return result
+
+    user_index = _latest_user_index(result)
+    if user_index is not None and user_index > 0:
+        candidate = user_index - 1
+        if result[candidate].get("role") == "assistant":
+            carrier = candidate
+        else:
+            carrier = user_index
+    elif user_index is not None:
+        # No assistant turn yet: keep alternation by fusing into the seed.
+        carrier = user_index
+    else:
+        # No user turn at all: keep the block on the last turn without
+        # introducing a second consecutive role.
+        carrier = len(result) - 1
+
+    prior = result[carrier].get("content")
+    result[carrier]["content"] = (
+        f"{prior}\n\n{payload}" if isinstance(prior, str) and prior else payload
+    )
     return result
 
 

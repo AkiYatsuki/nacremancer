@@ -148,6 +148,7 @@ def test_inject_relationship_context_is_pure_and_idempotent():
     messages = [
         {"role": "user", "content": "hello"},
         {"role": "assistant", "content": "hi"},
+        {"role": "user", "content": "how are you"},
     ]
     original = copy.deepcopy(messages)
     context = "No relationship has formed yet."
@@ -156,16 +157,35 @@ def test_inject_relationship_context_is_pure_and_idempotent():
 
     assert messages == original  # input untouched
     assert first is not messages
-    assert first[:-1] == original  # existing messages intact
-    assert len(first) == len(original) + 1
-    assert first[-1]["role"] == "user"
-    assert context in first[-1]["content"]
+    assert len(first) == len(original)  # no message added
+    # fused into the assistant turn before the current user turn
+    assert context in first[1]["content"]
+    assert first[2] == original[2]  # user speech untouched
+    assert [m["role"] for m in first] == ["user", "assistant", "user"]
 
     second = inject_relationship_context(first, context)
 
     assert len(second) == len(first)
     assert sum(1 for m in second if context in m["content"]) == 1
-    assert second[:-1] == first[:-1]
+    assert second == first
+
+
+def test_inject_preserves_role_alternation_in_all_shapes():
+    cases = [
+        [{"role": "user", "content": "seed"}],
+        [
+            {"role": "user", "content": "seed"},
+            {"role": "assistant", "content": "hi"},
+            {"role": "user", "content": "next"},
+        ],
+        [{"role": "assistant", "content": "only assistant"}],
+    ]
+    for messages in cases:
+        out = inject_relationship_context(messages, "ctx")
+        roles = [m["role"] for m in out]
+        # No two consecutive messages share a role.
+        assert all(a != b for a, b in zip(roles, roles[1:])), (messages, out)
+        assert len(out) == len(messages)
 
 
 def test_inject_uses_compact_header():
