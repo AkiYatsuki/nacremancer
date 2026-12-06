@@ -195,6 +195,13 @@ def _latest_user_index(messages: list[dict]) -> int | None:
     return None
 
 
+def _first_assistant_index(messages: list[dict]) -> int | None:
+    for index, message in enumerate(messages):
+        if message.get("role") == "assistant":
+            return index
+    return None
+
+
 def inject_relationship_context(
     messages: list[dict],
     context: str,
@@ -204,13 +211,17 @@ def inject_relationship_context(
     This model's chat template requires strict ``user``/``assistant``
     alternation and only allows an initial system message
     (``doc/KnownPitfalls.md`` #1, #2), so a standalone section cannot be added.
-    The relationship block is fused into the most recent *assistant* turn just
-    before the current user message, matching how recall is carried. When no
-    assistant turn exists yet (for example the opening greeting), it is fused
-    into the seed user message instead.
+    The block is fused into the **earliest assistant turn**, a stable position
+    across turns. That keeps the prompt append-only between relationship
+    changes (``KnownPitfalls`` #3): the KV prefix is reused, and only a real
+    relationship change re-prefills the tail. Carrying it on the latest
+    assistant instead moves the changed position every turn and costs ~1.1 s
+    per turn (measured).
 
-    The input list and its messages are left untouched, and injecting the same
-    context twice is a no-op after the first call.
+    Without an assistant turn before the current user (for example the opening
+    greeting), nothing is injected so the seed stays byte-for-byte stable.
+    The input list is left untouched, and injecting the same context twice is
+    a no-op after the first call.
     """
     payload = f"{RELATIONSHIP_CONTEXT_HEADER}\n{context}".strip()
     result = [dict(message) for message in messages]
@@ -220,24 +231,10 @@ def inject_relationship_context(
         if isinstance(content, str) and payload in content:
             return result
 
-    if not result:
-        result.append({"role": "user", "content": payload})
-        return result
-
     user_index = _latest_user_index(result)
-    if user_index is not None and user_index > 0:
-        candidate = user_index - 1
-        if result[candidate].get("role") == "assistant":
-            carrier = candidate
-        else:
-            carrier = user_index
-    elif user_index is not None:
-        # No assistant turn yet: keep alternation by fusing into the seed.
-        carrier = user_index
-    else:
-        # No user turn at all: keep the block on the last turn without
-        # introducing a second consecutive role.
-        carrier = len(result) - 1
+    carrier = _first_assistant_index(result)
+    if carrier is None or user_index is None or carrier > user_index:
+        return result
 
     prior = result[carrier].get("content")
     result[carrier]["content"] = (

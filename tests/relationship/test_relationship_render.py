@@ -188,10 +188,47 @@ def test_inject_preserves_role_alternation_in_all_shapes():
         assert len(out) == len(messages)
 
 
+def test_inject_never_touches_the_seed_without_an_assistant_slot():
+    # KnownPitfalls #1/#3: mutating messages[0] defeats the prefix cache.
+    seed_only = [{"role": "user", "content": "seed"}]
+    assert inject_relationship_context(seed_only, "ctx") == seed_only
+
+    seed_plus_user = [
+        {"role": "user", "content": "seed"},
+        {"role": "user", "content": "next"},
+    ]
+    assert inject_relationship_context(seed_plus_user, "ctx") == seed_plus_user
+
+
+def test_inject_uses_stable_first_assistant_carrier():
+    # KnownPitfalls #3: a stable carrier keeps the prompt append-only between
+    # relationship changes, so the KV prefix is reused.
+    messages = [
+        {"role": "user", "content": "seed"},
+        {"role": "assistant", "content": "hello"},
+        {"role": "user", "content": "u1"},
+        {"role": "assistant", "content": "a1"},
+        {"role": "user", "content": "u2"},
+    ]
+    out = inject_relationship_context(messages, "ctx")
+
+    assert len(out) == len(messages)
+    assert "ctx" in out[1]["content"]  # earliest assistant
+    assert "ctx" not in out[3]["content"]  # not the latest assistant
+    assert out[0]["content"] == "seed"  # seed untouched
+    assert out[-1]["content"] == "u2"  # user speech untouched
+
+
 def test_inject_uses_compact_header():
-    out = inject_relationship_context([], "ctx")
-    assert len(out) == 1
-    assert out[0]["content"].startswith(RELATIONSHIP_CONTEXT_HEADER)
+    out = inject_relationship_context(
+        [
+            {"role": "user", "content": "seed"},
+            {"role": "assistant", "content": "hi"},
+            {"role": "user", "content": "next"},
+        ],
+        "ctx",
+    )
+    assert RELATIONSHIP_CONTEXT_HEADER in out[1]["content"]
 
 
 # -- 6. boundary hook fires exactly once, with no per-message path ----------
