@@ -16,7 +16,11 @@ import unittest
 from pathlib import Path
 
 from brain.memory import Memory
-from brain.memory.context import build_recalled_context, inject_recall
+from brain.memory.context import (
+    build_recalled_context,
+    estimate_tokens,
+    inject_recall,
+)
 from brain.memory.models import (
     MemoryCandidate,
     MemoryRecord,
@@ -85,6 +89,25 @@ class TestContextAssembly(unittest.TestCase):
         )
         self.assertEqual(block.count("The forge was named."), 1)
         self.assertNotIn("Already in history.", block)
+
+    def test_estimate_tokens_is_script_aware(self) -> None:
+        cjk = "熔炉在黎明时分" * 10
+        ascii_text = "a" * len(cjk)
+        # CJK costs roughly one token per character; ASCII ~4 chars/token.
+        self.assertGreater(estimate_tokens(cjk), estimate_tokens(ascii_text) * 3)
+
+    def test_cjk_over_budget_is_trimmed(self) -> None:
+        cjk = "熔" * 200  # 200 CJK chars
+        # chars/4 (~50) would wrongly admit this under a 100-token budget;
+        # the calibrated, script-aware estimate (~208) must trim it.
+        self.assertGreater(estimate_tokens(cjk), 100)
+        block = build_recalled_context([_result("c", cjk)], token_budget=100)
+        self.assertEqual(block, "")
+
+    def test_ascii_within_budget_is_admitted(self) -> None:
+        ascii_text = "word " * 20  # 100 chars ~ 25 tokens
+        block = build_recalled_context([_result("a", ascii_text)], token_budget=100)
+        self.assertIn("word", block)
 
     def test_inject_keeps_stable_prefix_and_adds_context(self) -> None:
         messages = [
@@ -214,6 +237,25 @@ class TestCrossSessionRecall(unittest.TestCase):
             self.assertTrue(results)
             self.assertIn("Rocinante", results[0].memory.content)
             self.assertEqual(results[0].sources[0].message_id, msg)
+
+    def test_recall_label_uses_session_and_message_ids(self) -> None:
+        with Memory(self.db) as first:
+            msg = first.record_message(
+                "session-12", "user", "let's call the forge Rocinante"
+            )
+            first.remember(
+                MemoryCandidate(
+                    kind="episode",
+                    content="The forge was named Rocinante.",
+                    source_message_ids=[msg],
+                )
+            )
+
+        with Memory(self.db) as later:
+            block = build_recalled_context(later.recall("Rocinante"))
+
+        # Sources are labelled ``session-id/msg-message-id`` (§7).
+        self.assertIn(f"source: session-12/msg-{msg}", block)
 
     def test_debug_command_prints_results_with_sources(self) -> None:
         with Memory(self.db) as mem:

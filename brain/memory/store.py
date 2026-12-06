@@ -293,10 +293,13 @@ class Store:
         return MemoryRecord(**dict(row)) if row else None
 
     def get_memory_sources(self, memory_id: str) -> list[MemorySource]:
+        # Join the archive so each source also carries the session it came from;
+        # labels read ``session-<id>/msg-<id>`` in the prompt (§7).
         rows = self._conn.execute(
-            "SELECT message_id, role_at_source, evidence_note "
-            "FROM memory_sources WHERE memory_id = ? "
-            "ORDER BY rowid",
+            "SELECT s.message_id, m.session_id, "
+            "s.role_at_source, s.evidence_note "
+            "FROM memory_sources s JOIN messages m ON m.id = s.message_id "
+            "WHERE s.memory_id = ? ORDER BY s.rowid",
             (memory_id,),
         ).fetchall()
         return [MemorySource(**dict(row)) for row in rows]

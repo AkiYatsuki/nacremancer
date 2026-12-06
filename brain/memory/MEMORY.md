@@ -433,6 +433,8 @@ Use only when relevant. If uncertain, ask or abstain.
 
 Measure the actual token budget with the real tokenizer. Start with a small retrieval budget (e.g. 200–350 tokens), not a large memory dump.
 
+**Tokenizer decision (issue #13):** the runtime is Ollama with llama models and no local HF/tiktoken dependency, so the budget uses a *calibrated, script-aware approximation* measured against the active model's `prompt_eval_count` (`my-rocinante:latest`): ASCII ≈ 4.0–4.3 chars/token, CJK ≈ 0.96–1.08 chars/token. A flat `chars / 4` undercounts Chinese ~4x and lets CJK memories overflow the budget. See `brain/memory/context.py:estimate_tokens`. Re-measure if the active model or chat template changes.
+
 The context builder should deduplicate memories, cap retrieved items, avoid memories already present in recent history, preserve source labels, leave room for user input and generation, and avoid changing the stable prefix.
 
 ---

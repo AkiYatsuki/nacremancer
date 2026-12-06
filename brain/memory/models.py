@@ -45,6 +45,7 @@ class MemorySource:
     message_id: str
     role_at_source: str
     evidence_note: str | None = None
+    session_id: str = ""
 
 
 @dataclass(frozen=True)
@@ -110,6 +111,7 @@ class MemoryResult:
             "sources": [
                 {
                     "message_id": s.message_id,
+                    "session_id": s.session_id,
                     "role_at_source": s.role_at_source,
                     "evidence_note": s.evidence_note,
                 }
