@@ -241,7 +241,14 @@ The message archive is the source of truth. Do not reconstruct it from summaries
 
 This many-to-many table lets one interpretation cite several experiences and one experience support several memories.
 
-An optional `memory_links` table can be added when a real use case needs explicit relations. Do not add it pre-emptively.
+#### `memory_links`
+- `memory_id`: derived memory (the citing side)
+- `linked_memory_id`: memory it points at (indexed)
+- `relation`: short relation label, e.g. `supports`
+
+`(memory_id, linked_memory_id, relation)` is the primary key, so a pair is linked at most once per relation.
+
+This table is justified by Phase 3 (§10): a reflection must be grounded in at least two source episodes (#7). When a reflection is written, the writer validates that it cites at least two distinct *existing* `episode` memories and inserts one `supports` link per episode (reflection → episode). The links are read back through `Memory.get_memory_links` to show a reflection's supporting evidence. Only reflection→episode `supports` links exist today; add other relation kinds (`same_project`, `causal`, …) only when a real use case needs them, not pre-emptively.
 
 ### 4.3 Memory kinds
 
@@ -281,6 +288,8 @@ M2: User now mainly uses Ableton.
 ```
 
 If the date is unknown, leave it unknown. A later statement may confirm, add, supersede, dispute, or leave an earlier record unresolved. Preserve uncertainty rather than forcing a merge.
+
+**Confirmation and duplicates.** A later statement that matches an active fact (same subject, confidence, and normalized content) *confirms* it. There is one memory row; the confirming message is recorded as an additional source, so provenance answers "who said this and when last". The same `(memory_id, message_id)` pair is stored only once, even if a message is processed twice. Facts that differ in content are conflicts, not duplicates, and stay separate.
 
 ---
 
@@ -431,6 +440,8 @@ Use only when relevant. If uncertain, ask or abstain.
 
 Measure the actual token budget with the real tokenizer. Start with a small retrieval budget (e.g. 200–350 tokens), not a large memory dump.
 
+**Tokenizer decision (issue #13):** the runtime is Ollama with llama models and no local HF/tiktoken dependency, so the budget uses a *calibrated, script-aware approximation* measured against the active model's `prompt_eval_count` (`my-rocinante:latest`): ASCII ≈ 4.0–4.3 chars/token, CJK ≈ 0.96–1.08 chars/token. A flat `chars / 4` undercounts Chinese ~4x and lets CJK memories overflow the budget. See `brain/memory/context.py:estimate_tokens`. Re-measure if the active model or chat template changes.
+
 The context builder should deduplicate memories, cap retrieved items, avoid memories already present in recent history, preserve source labels, leave room for user input and generation, and avoid changing the stable prefix.
 
 ---
@@ -456,27 +467,72 @@ The existing high/low-water history trimming can continue independently. Memory 
 
 ## 9. Prototype Python interface
 
-Keep the public interface small:
+Keep the public interface small and grouped by role. Every method below is part of the shipped surface (tests and `python -m brain.memory` rely on it):
 
 ```python
 class Memory:
+    # -- archive: exact conversation history (§4.1, §8) --------------------
     def record_message(self, session_id: str, role: str, content: str) -> str:
         """Persist exact conversation content and return message_id."""
 
+    def get_messages(self, session_id: str) -> list[MessageRecord]:
+        """Exact archived messages for a session, in order."""
+
+    def get_session(self, session_id: str) -> SessionRecord | None:
+        """Session metadata, or None if unknown."""
+
+    # -- write: derived memories (§5) -------------------------------------
     def remember(self, candidate: MemoryCandidate) -> str:
         """Validate provenance and append a derived memory."""
 
+    def get_memory(self, memory_id: str) -> MemoryRecord | None:
+        """One memory record by id."""
+
+    def get_memory_sources(self, memory_id: str) -> list[MemorySource]:
+        """Source messages cited by a derived memory."""
+
+    def get_memory_links(self, memory_id: str) -> list[MemoryRecord]:
+        """Episodes a reflection links to (its supporting evidence)."""
+
+    def find_memory_for_source(self, message_id: str, kind: str) -> MemoryRecord | None:
+        """A memory of ``kind`` already citing ``message_id`` (idempotency)."""
+
+    # -- read / recall (§6) ----------------------------------------------
     def recall(self, query: str, limit: int = 5) -> list[MemoryResult]:
         """Return relevant memories with source metadata."""
 
+    def facts(self, subject: str | None = None, when: str = "now") -> list[MemoryRecord]:
+        """Facts for a subject: current (``now``) or superseded (``previously``)."""
+
+    # -- temporal updates (§4.5) -----------------------------------------
+    def supersede(self, old_id: str, new_id: str) -> None:
+        """Mark an old interpretation/fact superseded without deleting it."""
+
+    # -- session working state & extraction (§3.3, §5.2-§5.3) -----------
     def get_session_state(self, session_id: str) -> WorkingState:
         """Load current working state."""
 
     def update_session_state(self, session_id: str, state: WorkingState) -> None:
         """Replace ephemeral working state."""
 
-    def supersede(self, old_id: str, new_id: str) -> None:
-        """Mark an old interpretation/fact superseded without deleting it."""
+    def extract_session(self, session_id: str) -> list[str]:
+        """Create provenance-backed episodes (and a reflection) for a session."""
+
+    # -- maintenance / ops (§4.1, §6.3) ----------------------------------
+    def rebuild_index(self) -> None:
+        """Rebuild the FTS keyword index from stored memories."""
+
+    def rebuild_semantic_index(self) -> int:
+        """Rebuild the optional embedding side index; return the count."""
+
+    def backup(self, dest) -> None:
+        """Copy the database to ``dest``."""
+
+    def export(self) -> dict:
+        """Export all records as a plain dict (for backups/inspection)."""
+
+    def close(self) -> None:
+        """Close the underlying store; also available via ``with Memory(...)``."""
 ```
 
 Suggested module layout:
@@ -570,7 +626,7 @@ A system that retrieves fewer but more relevant memories may be better than one 
 ## 12. Future directions (not for the first prototype)
 
 ### A. Associative memory
-Add `memory_links` only when useful links appear: same project, same person, recurring theme, causal relation, or reflection derived from several episodes. This borrows A-MEM's associative idea without autonomous rewriting.
+The `memory_links` table already ships for one case: reflection → episode `supports` links that ground a reflection in its evidence (§4.2, §10 Phase 3). Broader associative links (same project, same person, recurring theme, causal relation) remain future work — add them when useful links actually appear, without autonomous rewriting. This borrows A-MEM's associative idea without autonomous memory evolution.
 
 ### B. More human-like reflection
 Allow Ani to form reflections over time: what she has learned about a person, what changed in a relationship, recurring patterns in shared experiences, and her own evolving preferences. Keep reflections versioned and evidence-linked. A reflection is a perspective, not an objective fact.
