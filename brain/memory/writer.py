@@ -113,14 +113,16 @@ def append_memory(
     sources = validate_candidate(store, candidate)
     links = validate_reflection_links(store, candidate)
 
-    # Explicit duplicate policy (§4.4): an active fact with the same subject,
-    # confidence, and normalized content is the same fact. Return the existing
-    # id instead of appending a duplicate. Conflicting facts are NOT merged.
+    # Explicit duplicate policy (§4.5): an active fact with the same subject,
+    # confidence, and normalized content is the same fact. A later statement
+    # *confirms* it, so keep the existing row and append the new provenance
+    # instead of dropping it. Conflicting facts are NOT merged.
     if candidate.kind == "fact":
         duplicate = store.find_duplicate_fact(
             candidate.subject, candidate.confidence, candidate.content
         )
         if duplicate is not None:
+            store.add_memory_sources(duplicate.id, sources)
             return duplicate.id
 
     record = MemoryRecord(

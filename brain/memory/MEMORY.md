@@ -282,6 +282,8 @@ M2: User now mainly uses Ableton.
 
 If the date is unknown, leave it unknown. A later statement may confirm, add, supersede, dispute, or leave an earlier record unresolved. Preserve uncertainty rather than forcing a merge.
 
+**Confirmation and duplicates.** A later statement that matches an active fact (same subject, confidence, and normalized content) *confirms* it. There is one memory row; the confirming message is recorded as an additional source, so provenance answers "who said this and when last". The same `(memory_id, message_id)` pair is stored only once, even if a message is processed twice. Facts that differ in content are conflicts, not duplicates, and stay separate.
+
 ---
 
 ## 5. Write path: remember selectively, not constantly

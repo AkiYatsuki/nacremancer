@@ -267,6 +267,24 @@ class Store:
                     [(record.id, linked_id, relation) for linked_id, relation in links],
                 )
 
+    def add_memory_sources(self, memory_id: str, sources: list[MemorySource]) -> None:
+        """Append provenance to an existing memory, ignoring pairs already stored.
+
+        ``(memory_id, message_id)`` is the ``memory_sources`` primary key, so
+        re-processing the same message confirms the fact without adding a
+        duplicate source row.
+        """
+        with self._conn:
+            self._conn.executemany(
+                "INSERT OR IGNORE INTO memory_sources "
+                "(memory_id, message_id, role_at_source, evidence_note) "
+                "VALUES (?, ?, ?, ?)",
+                [
+                    (memory_id, s.message_id, s.role_at_source, s.evidence_note)
+                    for s in sources
+                ],
+            )
+
     def get_memory(self, memory_id: str) -> MemoryRecord | None:
         row = self._conn.execute(
             f"SELECT {self._MEMORY_COLUMNS} FROM memories WHERE id = ?",
