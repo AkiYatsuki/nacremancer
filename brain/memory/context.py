@@ -17,6 +17,9 @@ _HEADER = (
 )
 _FOOTER = "\n</recalled_context>"
 
+# Keeps the recall section visually separate from the assistant turn it rides on.
+_SECTION_SEPARATOR = "\n\n"
+
 
 def approx_tokens(text: str) -> int:
     """Cheap token estimate (~4 chars/token) used when no tokenizer is given."""
@@ -102,14 +105,36 @@ def inject_recall(
     count_tokens=approx_tokens,
     session_state: WorkingState | None = None,
 ) -> list[dict]:
-    """Return a copy of ``messages`` with recall attached to the latest user turn.
+    """Return a copy of ``messages`` with recall as a dedicated prompt section.
 
-    Recalled memories never become their own fake user message (§7): they are
-    a labelled section prepended to the real current user message, so the
-    stable prompt prefix used for KV-cache reuse is preserved. If there is no
-    user turn to attach to, the messages are returned unchanged.
+    The recalled context (and the working state) is carried on the most recent
+    *assistant* turn, immediately before the current user message, delimited by
+    ``<recalled_context>`` / ``<session_state>`` blocks. This keeps memories
+    out of user speech (§7), leaves ``messages[0]`` (the persona/user seed) and
+    every real user turn byte-for-byte untouched — so the persisted history
+    stays a stable prefix of what the model sees across turns — and still ends
+    on a user turn.
+
+    Why not a standalone message: this model's chat template requires strict
+    ``user``/``assistant`` alternation and only supports an *initial* system
+    message (``doc/KnownPitfalls.md`` #1, #2). A separate mid-conversation
+    section has no valid slot: it would put two ``assistant`` or two ``user``
+    turns in a row. Fusing the labelled section into the assistant turn is the
+    template-safe way to keep it a distinct, clearly delimited section.
+
+    If there is no user turn to answer, or no assistant turn preceding it to
+    carry the section, ``messages`` is returned unchanged.
     """
     output = [dict(message) for message in messages]
+
+    user_index = _latest_user_index(output)
+    if user_index is None:
+        return output
+
+    carrier = user_index - 1
+    if carrier < 0 or output[carrier].get("role") != "assistant":
+        return output
+
     recall_block = build_recalled_context(
         results,
         token_budget=token_budget,
@@ -121,9 +146,14 @@ def inject_recall(
     if not block:
         return output
 
-    for index in range(len(output) - 1, -1, -1):
-        if output[index].get("role") == "user":
-            output[index]["content"] = f"{block}\n\n{output[index]['content']}"
-            return output
-
+    output[carrier]["content"] = (
+        f"{output[carrier]['content']}{_SECTION_SEPARATOR}{block}"
+    )
     return output
+
+
+def _latest_user_index(messages: list[dict]) -> int | None:
+    for index in range(len(messages) - 1, -1, -1):
+        if messages[index].get("role") == "user":
+            return index
+    return None

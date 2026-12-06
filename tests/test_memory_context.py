@@ -1,8 +1,12 @@
-"""Ticket #4: token-budgeted recall injection and a debug recall command.
+"""Ticket #4/#12: token-budgeted recall as a dedicated prompt section.
 
 The debug command must show sources; prompt assembly must inject a few
 relevant episodes within a budget, as a labelled context section rather than
-fake user turns (MEMORY.md §6.2, §7, §10 Phase 1).
+fake user turns or prepended user text (MEMORY.md §6.2, §7, §10 Phase 1).
+
+Ticket #12: the recall section must live in a stable position that keeps the
+persisted history a stable prefix of the prompt across *multiple* turns, so
+Ollama's KV/prefix cache is reused and the user's turns are never rewritten.
 """
 
 import subprocess
@@ -19,6 +23,7 @@ from brain.memory.models import (
     MemoryResult,
     MemorySource,
 )
+from session.history import append_user
 
 
 def _record(memory_id: str, content: str, kind: str = "episode") -> MemoryRecord:
@@ -92,12 +97,89 @@ class TestContextAssembly(unittest.TestCase):
             messages, [_result("a", "We named the forge Rocinante.")]
         )
 
-        self.assertEqual(injected[:2], messages[:2])
-        self.assertEqual(injected[2]["role"], "user")
-        self.assertIn("<recalled_context>", injected[2]["content"])
-        self.assertIn("what did we name the forge?", injected[2]["content"])
+        # The persona seed and the real user turn are byte-for-byte untouched:
+        # recall is never prepended to user text (§7, ticket #12).
+        self.assertEqual(injected[0], messages[0])
+        self.assertEqual(injected[2], messages[2])
+
+        # The dedicated section rides the assistant turn, just before the user.
+        self.assertEqual(injected[1]["role"], "assistant")
+        self.assertIn("<recalled_context>", injected[1]["content"])
+        self.assertIn("We named the forge Rocinante.", injected[1]["content"])
+        for message in injected:
+            if message["role"] == "user":
+                self.assertNotIn("recalled_context", message["content"])
+
+        # Role alternation is preserved and the prompt still ends on user.
+        self.assertEqual([m["role"] for m in injected], ["user", "assistant", "user"])
+
         # Does not mutate the caller's list.
-        self.assertNotIn("recalled_context", messages[2]["content"])
+        self.assertNotIn("recalled_context", messages[1]["content"])
+
+    def test_prompt_prefix_is_stable_across_turns(self) -> None:
+        # Persona seed (user[0]) + opening assistant reply, as chat.py builds it.
+        messages = [
+            {"role": "user", "content": "persona seed"},
+            {"role": "assistant", "content": "opening reply"},
+        ]
+        turns = [
+            ("what should we name the forge?", "m1", "The forge was named Rocinante."),
+            ("do you remember the old name?", "m2", "Rocinante was chosen at dawn."),
+            ("tell me about it.", "m3", "Its bell rang once at dusk."),
+        ]
+
+        prompts: list[list[dict]] = []
+        snapshots: list[list[dict]] = []
+
+        for turn, (user_text, memory_id, content) in enumerate(turns):
+            append_user(messages, user_text)
+            # Persisted history at the moment we assemble the prompt.
+            snapshots.append([dict(m) for m in messages])
+
+            prompt = inject_recall(messages, [_result(memory_id, content)])
+            prompts.append(prompt)
+
+            # Only the assistant turn right before the current user is extended;
+            # every other message equals the persisted one exactly.
+            carrier = len(messages) - 2
+            self.assertEqual(messages[carrier]["role"], "assistant")
+            for index, (sent, persisted) in enumerate(zip(prompt, messages)):
+                if index == carrier:
+                    self.assertEqual(sent["role"], "assistant")
+                    self.assertTrue(sent["content"].startswith(persisted["content"]))
+                    self.assertIn("<recalled_context>", sent["content"])
+                else:
+                    self.assertEqual(sent, persisted)
+
+            # The stable prefix (everything before the recall section) is exactly
+            # the persisted history — user content is never rewritten.
+            stable_prefix = prompt[:carrier] + [
+                {"role": "assistant", "content": messages[carrier]["content"]}
+            ]
+            self.assertEqual(stable_prefix, messages[: carrier + 1])
+            for message in messages:
+                if message["role"] == "user":
+                    self.assertNotIn("recalled_context", message["content"])
+
+            # Simulate the model reply being persisted for the next turn.
+            messages.append({"role": "assistant", "content": f"reply {turn}"})
+
+        # Persisted history is append-only between turns (no in-place rewrite).
+        for earlier, later in zip(snapshots, snapshots[1:]):
+            self.assertEqual(later[: len(earlier)], earlier)
+
+        # So the prefix up to the recall section is identical across turns:
+        # turn N's stable prefix is a prefix of the prompt sent on turn N+1.
+        for prev_snapshot, next_prompt in zip(snapshots, prompts[1:]):
+            self.assertEqual(next_prompt[: len(prev_snapshot)], prev_snapshot)
+
+        # And every prompt keeps a valid user/assistant alternation.
+        for prompt in prompts:
+            roles = [m["role"] for m in prompt]
+            self.assertEqual(roles[0], "user")
+            self.assertEqual(roles[-1], "user")
+            for i in range(1, len(roles)):
+                self.assertNotEqual(roles[i - 1], roles[i])
 
     def test_never_fabricates_a_user_turn(self) -> None:
         messages = [{"role": "assistant", "content": "hello"}]
