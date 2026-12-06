@@ -70,6 +70,42 @@ class TestFactsTemporal(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.mem.supersede("missing", fact_id)
 
+    def test_duplicate_fact_is_resolved_by_keeping_one(self) -> None:
+        first = self._fact("User mainly uses Logic.")
+        again = self._fact("  user mainly uses   logic. ")
+
+        self.assertEqual(first, again, "duplicate returns the existing memory id")
+        self.assertEqual([r.id for r in self.mem.facts("daw")], [first])
+
+    def test_conflicting_facts_are_kept_separate(self) -> None:
+        logic = self._fact("User mainly uses Logic.")
+        ableton = self._fact("User mainly uses Ableton.")
+
+        ids = {record.id for record in self.mem.facts("daw")}
+        self.assertEqual(ids, {logic, ableton})
+
+    def test_uncertain_conflicts_are_not_merged(self) -> None:
+        one = self._fact("User may use Logic.", confidence="uncertain")
+        two = self._fact("User may use Ableton.", confidence="uncertain")
+
+        ids = {record.id for record in self.mem.facts("daw")}
+        self.assertEqual(ids, {one, two})
+
+    def test_now_and_previously_return_the_right_version(self) -> None:
+        old_id = self._fact("User mainly uses Logic.", valid_from="2025-01")
+        new_id = self._fact("User now mainly uses Ableton.", valid_from="2026-08")
+        self.mem.supersede(old_id, new_id)
+
+        now = [record.id for record in self.mem.facts("daw", when="now")]
+        previously = [record.id for record in self.mem.facts("daw", when="previously")]
+
+        self.assertEqual(now, [new_id])
+        self.assertEqual(previously, [old_id])
+
+    def test_facts_rejects_unknown_when(self) -> None:
+        with self.assertRaises(ValueError):
+            self.mem.facts("daw", when="future")
+
 
 if __name__ == "__main__":
     unittest.main()

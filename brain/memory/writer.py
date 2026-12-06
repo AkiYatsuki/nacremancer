@@ -87,6 +87,17 @@ def append_memory(
 ) -> str:
     """Validate ``candidate``, append it with provenance, return its id."""
     sources = validate_candidate(store, candidate)
+
+    # Explicit duplicate policy (§4.4): an active fact with the same subject,
+    # confidence, and normalized content is the same fact. Return the existing
+    # id instead of appending a duplicate. Conflicting facts are NOT merged.
+    if candidate.kind == "fact":
+        duplicate = store.find_duplicate_fact(
+            candidate.subject, candidate.confidence, candidate.content
+        )
+        if duplicate is not None:
+            return duplicate.id
+
     record = MemoryRecord(
         id=memory_id or uuid.uuid4().hex,
         kind=candidate.kind,

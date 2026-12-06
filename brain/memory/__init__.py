@@ -113,6 +113,18 @@ class Memory:
         """Mark an old fact superseded without deleting or rewriting it (§4.5)."""
         writer.supersede(self._store, old_id, new_id)
 
+    _WHEN_STATUS = {"now": "active", "previously": "superseded", "all": None}
+
+    def facts(
+        self, subject: str | None = None, when: str = "now"
+    ) -> list[MemoryRecord]:
+        """Facts for a subject: current (``now``) or superseded (``previously``)."""
+        if when not in self._WHEN_STATUS:
+            raise ValueError(
+                f"invalid when {when!r}; expected one of {tuple(self._WHEN_STATUS)}"
+            )
+        return self._store.query_facts(subject, self._WHEN_STATUS[when])
+
     def get_session(self, session_id: str) -> SessionRecord | None:
         return self._store.get_session(session_id)
 

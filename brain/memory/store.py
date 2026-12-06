@@ -329,6 +329,45 @@ class Store:
                     (valid_until, memory_id),
                 )
 
+    @staticmethod
+    def _normalize_content(text: str) -> str:
+        return " ".join(text.split()).lower()
+
+    def find_duplicate_fact(
+        self, subject: str | None, confidence: str, content: str
+    ) -> MemoryRecord | None:
+        """An active fact with the same subject, confidence, and content."""
+        target = self._normalize_content(content)
+        rows = self._conn.execute(
+            f"SELECT {self._MEMORY_COLUMNS} FROM memories "
+            "WHERE kind = 'fact' AND status = 'active' "
+            "AND confidence = ? AND subject IS ? ORDER BY rowid",
+            (confidence, subject),
+        ).fetchall()
+        for row in rows:
+            if self._normalize_content(row["content"]) == target:
+                return MemoryRecord(**dict(row))
+        return None
+
+    def query_facts(
+        self, subject: str | None, status: str | None
+    ) -> list[MemoryRecord]:
+        clauses = ["kind = 'fact'"]
+        params: list[str] = []
+        if subject is not None:
+            clauses.append("subject = ?")
+            params.append(subject)
+        if status is not None:
+            clauses.append("status = ?")
+            params.append(status)
+        rows = self._conn.execute(
+            f"SELECT {self._MEMORY_COLUMNS} FROM memories "
+            f"WHERE {' AND '.join(clauses)} "
+            "ORDER BY COALESCE(valid_from, recorded_at), rowid",
+            params,
+        ).fetchall()
+        return [MemoryRecord(**dict(row)) for row in rows]
+
     # -- maintenance -------------------------------------------------------
 
     def backup(self, dest: str | Path) -> None:
