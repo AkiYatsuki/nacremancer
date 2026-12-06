@@ -39,9 +39,12 @@ DEFAULT_DB_PATH = Path("data") / "memory" / "ani_memory.sqlite3"
 class Memory:
     """Message archive backed by a local SQLite file."""
 
-    def __init__(self, path=DEFAULT_DB_PATH, *, clock=datetime.now) -> None:
+    def __init__(
+        self, path=DEFAULT_DB_PATH, *, clock=datetime.now, embedder=None
+    ) -> None:
         self._store = Store(path)
         self._clock = clock
+        self._embedder = embedder
 
     def _now(self) -> str:
         return self._clock().astimezone(timezone.utc).isoformat()
@@ -71,7 +74,16 @@ class Memory:
 
     def remember(self, candidate: MemoryCandidate) -> str:
         """Validate provenance and append a derived memory; return its id."""
-        return writer.append_memory(self._store, candidate, self._now())
+        memory_id = writer.append_memory(self._store, candidate, self._now())
+        if self._embedder is not None:
+            # Embeddings are optional: a failure here must not lose the memory.
+            try:
+                retrieval.index_memory_embedding(
+                    self._store, memory_id, self._embedder, self._now()
+                )
+            except Exception:
+                pass
+        return memory_id
 
     def get_memory(self, memory_id: str) -> MemoryRecord | None:
         return self._store.get_memory(memory_id)
@@ -81,11 +93,21 @@ class Memory:
 
     def recall(self, query: str, limit: int = 5) -> list[MemoryResult]:
         """Return relevant memories with source metadata (§9)."""
-        return retrieval.recall(self._store, query, limit, now=self._now())
+        return retrieval.recall(
+            self._store, query, limit, now=self._now(), embedder=self._embedder
+        )
 
     def rebuild_index(self) -> None:
         """Rebuild the keyword index from stored memories (§6.1)."""
         retrieval.rebuild_index(self._store)
+
+    def rebuild_semantic_index(self) -> int:
+        """Rebuild the optional embedding side index; return indexed count."""
+        if self._embedder is None:
+            return 0
+        return retrieval.rebuild_semantic_index(
+            self._store, self._embedder, self._now()
+        )
 
     def supersede(self, old_id: str, new_id: str) -> None:
         """Mark an old fact superseded without deleting or rewriting it (§4.5)."""

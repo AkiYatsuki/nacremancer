@@ -1,32 +1,151 @@
-"""Keyword retrieval over derived memories (MEMORY.md §6.1–§6.2).
+"""Retrieval over derived memories (MEMORY.md §6.1–§6.3).
 
-SQLite FTS5 only: no embeddings are required. Results carry their source
-metadata so recall can be traced back to archived messages. The index is kept
-in sync by triggers in :mod:`brain.memory.store` and can be rebuilt from the
-stored memories at any time.
+Keyword recall uses SQLite FTS5 only. A local embedding side index is
+*optional*: when an embedder is supplied and the index is built, semantic
+neighbours are fused with keyword hits via reciprocal-rank fusion. With no
+embedder, or an empty index, recall degrades cleanly to FTS5.
 """
 
+import hashlib
+import math
 import re
+import struct
+from typing import Protocol
 
-from brain.memory.models import MemoryResult
+from brain.memory.models import MemoryRecord, MemoryResult
 from brain.memory.store import Store
 
 _WORD = re.compile(r"\w+", re.UNICODE)
 
+# Reciprocal-rank-fusion constant (§6.2): dampens the weight of deep ranks.
+_RRF_K = 60
+
+
+class Embedder(Protocol):
+    """Minimal local embedder interface; any object with ``embed`` qualifies."""
+
+    def embed(self, text: str) -> list[float]: ...
+
+
+class HashingEmbedder:
+    """Dependency-free local embedder: stable feature hashing of word tokens.
+
+    It is not a full semantic model, but it runs offline with no extra
+    dependency and gives a real, rebuildable vector index to benchmark
+    against keyword recall. A stronger local model can be plugged in via the
+    same ``Embedder`` shape.
+    """
+
+    def __init__(self, dim: int = 256) -> None:
+        self.dim = dim
+
+    def embed(self, text: str) -> list[float]:
+        vector = [0.0] * self.dim
+        for token in _WORD.findall((text or "").lower()):
+            digest = hashlib.blake2b(token.encode("utf-8"), digest_size=8).digest()
+            value = int.from_bytes(digest, "big")
+            index = value % self.dim
+            sign = 1.0 if (value >> 1) & 1 else -1.0
+            vector[index] += sign
+        return _normalize(vector)
+
 
 def _fts_query(query: str) -> str:
-    """Turn free text into a safe FTS5 OR-query.
-
-    Each word is quoted so punctuation cannot be parsed as FTS5 syntax; OR
-    keeps recall broad, and ``bm25`` still ranks the best match first.
-    """
+    """Turn free text into a safe FTS5 OR-query."""
     words = _WORD.findall(query or "")
     return " OR ".join(f'"{word}"' for word in words)
+
+
+def _normalize(vector: list[float]) -> list[float]:
+    norm = math.sqrt(sum(value * value for value in vector))
+    if not norm:
+        return vector
+    return [value / norm for value in vector]
+
+
+def _pack(vector: list[float]) -> bytes:
+    return struct.pack(f"<{len(vector)}f", *vector)
+
+
+def _unpack(blob: bytes, dim: int) -> list[float]:
+    return list(struct.unpack(f"<{dim}f", blob))
+
+
+# -- keyword index ---------------------------------------------------------
 
 
 def rebuild_index(store: Store) -> None:
     """Rebuild the keyword index from the stored memory rows."""
     store.rebuild_memory_fts()
+
+
+# -- semantic side index ---------------------------------------------------
+
+
+def _embed_text(embedder: Embedder, record) -> list[float]:
+    text = (
+        record.content if not record.subject else f"{record.content} {record.subject}"
+    )
+    return _normalize(embedder.embed(text))
+
+
+def index_memory_embedding(
+    store: Store, memory_id: str, embedder: Embedder, updated_at: str
+) -> bool:
+    """Embed one stored memory into the side index. Returns success."""
+    record = store.get_memory(memory_id)
+    if record is None:
+        return False
+    vector = _embed_text(embedder, record)
+    if not vector:
+        return False
+    store.upsert_embedding(memory_id, _pack(vector), len(vector), updated_at)
+    return True
+
+
+def rebuild_semantic_index(store: Store, embedder: Embedder, updated_at: str) -> int:
+    """Rebuild the embedding side index from stored memories; return count."""
+    records = store.all_memories()
+    store.clear_embeddings()
+    indexed = 0
+    for record in records:
+        vector = _embed_text(embedder, record)
+        if not vector:
+            continue
+        store.upsert_embedding(record.id, _pack(vector), len(vector), updated_at)
+        indexed += 1
+    return indexed
+
+
+def _search_semantic(
+    store: Store, query: str, embedder: Embedder, limit: int
+) -> list[MemoryResult]:
+    query_vector = _normalize(embedder.embed(query))
+    if not query_vector:
+        return []
+
+    scored: list[tuple[float, MemoryRecord]] = []
+    for memory_id, blob, dim in store.all_embeddings():
+        vector = _unpack(blob, dim)
+        if len(vector) != len(query_vector):
+            continue
+        similarity = sum(a * b for a, b in zip(query_vector, vector))
+        record = store.get_memory(memory_id)
+        if record is not None:
+            scored.append((similarity, record))
+
+    scored.sort(key=lambda item: item[0], reverse=True)
+    return [
+        MemoryResult(
+            memory=record,
+            sources=tuple(store.get_memory_sources(record.id)),
+            score=similarity,
+        )
+        for similarity, record in scored[:limit]
+    ]
+
+
+# -- public recall ---------------------------------------------------------
 
 
 def recall(
@@ -35,22 +154,48 @@ def recall(
     limit: int = 5,
     *,
     now: str | None = None,
+    embedder: Embedder | None = None,
 ) -> list[MemoryResult]:
-    """Return keyword-ranked memories with their sources (§6.2)."""
+    """Return relevant memories, fusing keyword and optional semantic hits."""
     if limit <= 0:
         return []
+
+    keyword: list[tuple[MemoryRecord, float]] = []
     match = _fts_query(query)
-    if not match:
+    if match:
+        keyword = store.search_memory_fts(match, limit)
+
+    semantic: list[MemoryResult] = []
+    if embedder is not None:
+        try:
+            semantic = _search_semantic(store, query, embedder, limit)
+        except Exception:
+            # Optional path: any embedder/index failure degrades to keyword.
+            semantic = []
+
+    if not keyword and not semantic:
         return []
 
+    scores: dict[str, float] = {}
+    records: dict[str, MemoryRecord] = {}
+    for rank, (record, _rank) in enumerate(keyword):
+        records[record.id] = record
+        scores[record.id] = scores.get(record.id, 0.0) + 1.0 / (_RRF_K + rank + 1)
+    for rank, result in enumerate(semantic):
+        record = result.memory
+        records[record.id] = record
+        scores[record.id] = scores.get(record.id, 0.0) + 1.0 / (_RRF_K + rank + 1)
+
+    ordered = sorted(scores, key=lambda memory_id: scores[memory_id], reverse=True)[
+        :limit
+    ]
     results = [
         MemoryResult(
-            memory=memory,
-            sources=tuple(store.get_memory_sources(memory.id)),
-            # bm25() is lower-is-better and negative; expose higher-is-better.
-            score=-rank,
+            memory=records[memory_id],
+            sources=tuple(store.get_memory_sources(memory_id)),
+            score=scores[memory_id],
         )
-        for memory, rank in store.search_memory_fts(match, limit)
+        for memory_id in ordered
     ]
 
     if now is not None:

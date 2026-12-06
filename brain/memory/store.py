@@ -12,7 +12,7 @@ from pathlib import Path
 from brain.memory.models import MemoryRecord, MemorySource, MessageRecord, SessionRecord
 
 # Bump when a migration is added; each entry upgrades v(n) -> v(n+1).
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 _MIGRATIONS: dict[int, list[str]] = {
     1: [
@@ -99,6 +99,16 @@ _MIGRATIONS: dict[int, list[str]] = {
         END
         """,
         "INSERT INTO memory_fts(memory_fts) VALUES ('rebuild')",
+    ],
+    4: [
+        """
+        CREATE TABLE IF NOT EXISTS memory_embeddings (
+            memory_id  TEXT PRIMARY KEY REFERENCES memories(id),
+            vector     BLOB NOT NULL,
+            dim        INTEGER NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        """,
     ],
 }
 
@@ -270,6 +280,37 @@ class Store:
                 "UPDATE memories SET last_recalled_at = ? WHERE id = ?",
                 (at, memory_id),
             )
+
+    # -- semantic side index -----------------------------------------------
+
+    def all_memories(self) -> list[MemoryRecord]:
+        rows = self._conn.execute(
+            f"SELECT {self._MEMORY_COLUMNS} FROM memories ORDER BY rowid"
+        ).fetchall()
+        return [MemoryRecord(**dict(row)) for row in rows]
+
+    def upsert_embedding(
+        self, memory_id: str, vector: bytes, dim: int, updated_at: str
+    ) -> None:
+        with self._conn:
+            self._conn.execute(
+                "INSERT INTO memory_embeddings (memory_id, vector, dim, updated_at) "
+                "VALUES (?, ?, ?, ?) "
+                "ON CONFLICT(memory_id) DO UPDATE SET "
+                "vector = excluded.vector, dim = excluded.dim, "
+                "updated_at = excluded.updated_at",
+                (memory_id, vector, dim, updated_at),
+            )
+
+    def clear_embeddings(self) -> None:
+        with self._conn:
+            self._conn.execute("DELETE FROM memory_embeddings")
+
+    def all_embeddings(self) -> list[tuple[str, bytes, int]]:
+        rows = self._conn.execute(
+            "SELECT memory_id, vector, dim FROM memory_embeddings"
+        ).fetchall()
+        return [(row["memory_id"], row["vector"], row["dim"]) for row in rows]
 
     def mark_superseded(
         self, memory_id: str, *, valid_until: str | None = None
