@@ -12,7 +12,7 @@ from pathlib import Path
 from brain.memory.models import MemoryRecord, MemorySource, MessageRecord, SessionRecord
 
 # Bump when a migration is added; each entry upgrades v(n) -> v(n+1).
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 _MIGRATIONS: dict[int, list[str]] = {
     1: [
@@ -110,6 +110,18 @@ _MIGRATIONS: dict[int, list[str]] = {
         )
         """,
     ],
+    5: [
+        """
+        CREATE TABLE IF NOT EXISTS memory_links (
+            memory_id        TEXT NOT NULL REFERENCES memories(id),
+            linked_memory_id TEXT NOT NULL REFERENCES memories(id),
+            relation         TEXT NOT NULL,
+            PRIMARY KEY (memory_id, linked_memory_id, relation)
+        )
+        """,
+        "CREATE INDEX IF NOT EXISTS idx_memory_links_linked "
+        "ON memory_links(linked_memory_id)",
+    ],
 }
 
 
@@ -199,8 +211,13 @@ class Store:
         "valid_from, valid_until, importance, last_recalled_at"
     )
 
-    def insert_memory(self, record: MemoryRecord, sources: list[MemorySource]) -> None:
-        """Append one derived memory and its provenance atomically."""
+    def insert_memory(
+        self,
+        record: MemoryRecord,
+        sources: list[MemorySource],
+        links: list[tuple[str, str]] | None = None,
+    ) -> None:
+        """Append one derived memory, its provenance, and any links atomically."""
         with self._conn:
             self._conn.execute(
                 "INSERT INTO memories "
@@ -230,6 +247,12 @@ class Store:
                     for s in sources
                 ],
             )
+            if links:
+                self._conn.executemany(
+                    "INSERT INTO memory_links "
+                    "(memory_id, linked_memory_id, relation) VALUES (?, ?, ?)",
+                    [(record.id, linked_id, relation) for linked_id, relation in links],
+                )
 
     def get_memory(self, memory_id: str) -> MemoryRecord | None:
         row = self._conn.execute(
@@ -246,6 +269,14 @@ class Store:
             (memory_id,),
         ).fetchall()
         return [MemorySource(**dict(row)) for row in rows]
+
+    def get_linked_memory_ids(self, memory_id: str) -> list[str]:
+        rows = self._conn.execute(
+            "SELECT linked_memory_id FROM memory_links "
+            "WHERE memory_id = ? ORDER BY rowid",
+            (memory_id,),
+        ).fetchall()
+        return [row["linked_memory_id"] for row in rows]
 
     # -- full-text index ---------------------------------------------------
 

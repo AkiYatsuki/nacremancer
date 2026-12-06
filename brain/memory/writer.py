@@ -78,6 +78,30 @@ def validate_candidate(store: Store, candidate: MemoryCandidate) -> list[MemoryS
     return sources
 
 
+def validate_reflection_links(
+    store: Store, candidate: MemoryCandidate
+) -> list[tuple[str, str]]:
+    """Reflections must cite at least two *existing episode* memories (§3.2)."""
+    if candidate.kind != "reflection":
+        return []
+    linked_ids = _dedupe(candidate.source_memory_ids)
+    if len(linked_ids) < 2:
+        raise InvalidMemoryCandidate(
+            "a reflection must cite at least two source episodes"
+        )
+    links: list[tuple[str, str]] = []
+    for memory_id in linked_ids:
+        record = store.get_memory(memory_id)
+        if record is None:
+            raise InvalidMemoryCandidate(f"unknown source memory {memory_id!r}")
+        if record.kind != "episode":
+            raise InvalidMemoryCandidate(
+                f"reflection source {memory_id!r} is {record.kind!r}, not an episode"
+            )
+        links.append((memory_id, "supports"))
+    return links
+
+
 def append_memory(
     store: Store,
     candidate: MemoryCandidate,
@@ -87,6 +111,7 @@ def append_memory(
 ) -> str:
     """Validate ``candidate``, append it with provenance, return its id."""
     sources = validate_candidate(store, candidate)
+    links = validate_reflection_links(store, candidate)
 
     # Explicit duplicate policy (§4.4): an active fact with the same subject,
     # confidence, and normalized content is the same fact. Return the existing
@@ -111,7 +136,7 @@ def append_memory(
         importance=candidate.importance,
         last_recalled_at=None,
     )
-    store.insert_memory(record, sources)
+    store.insert_memory(record, sources, links)
     return record.id
 
 

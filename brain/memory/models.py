@@ -54,6 +54,7 @@ class MemoryCandidate:
     kind: str
     content: str
     source_message_ids: tuple[str, ...] | list[str]
+    source_memory_ids: tuple[str, ...] | list[str] = ()
     subject: str | None = None
     confidence: str = "explicit"
     status: str = "active"

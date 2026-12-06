@@ -91,6 +91,11 @@ class Memory:
     def get_memory_sources(self, memory_id: str) -> list[MemorySource]:
         return self._store.get_memory_sources(memory_id)
 
+    def get_memory_links(self, memory_id: str) -> list[MemoryRecord]:
+        """Source episodes a reflection links to (its supporting evidence)."""
+        linked = self._store.get_linked_memory_ids(memory_id)
+        return [record for record in map(self._store.get_memory, linked) if record]
+
     def recall(self, query: str, limit: int = 5) -> list[MemoryResult]:
         """Return relevant memories with source metadata (§9)."""
         return retrieval.recall(
