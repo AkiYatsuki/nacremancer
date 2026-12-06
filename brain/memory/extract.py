@@ -7,11 +7,34 @@ new episodes, one ``reflection`` links them. A structured LLM extractor can
 replace ``propose_episodes`` later without changing the validated write path.
 """
 
+import re
+
 from brain.memory.models import MemoryCandidate, MessageRecord
 
-MIN_EPISODE_CHARS = 32
+MIN_EPISODE_CHARS = 32  # Latin-script default; see min_episode_chars()
+CJK_MIN_EPISODE_CHARS = 12  # CJK packs ~2.5x the meaning per character
+CJK_DOMINANT_SHARE = 0.3
 MAX_EPISODE_CHARS = 400
 MAX_REFLECTION_TOPIC_CHARS = 60
+
+# Han, kana, hangul: scripts where one character carries roughly a word.
+_CJK = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff]")
+
+
+def min_episode_chars(text: str, *, min_chars: int = MIN_EPISODE_CHARS) -> int:
+    """Salience threshold for ``text``, scaled down for CJK-dominant writing.
+
+    ``len()`` counts characters, so a flat 32 is one sentence in English
+    (~6 words) but a paragraph in Chinese (~12 words). Ordinary Chinese turns
+    run 12-16 characters, so a flat gate drops every one of them.
+    """
+    visible = sum(1 for char in text if not char.isspace())
+    if not visible:
+        return min_chars
+    dense = len(_CJK.findall(text))
+    if dense / visible < CJK_DOMINANT_SHARE:
+        return min_chars
+    return min(CJK_MIN_EPISODE_CHARS, min_chars)
 
 
 def _short(text: str, limit: int) -> str:
@@ -32,7 +55,7 @@ def propose_episodes(
         if message.role != "user":
             continue
         text = message.content.strip()
-        if len(text) < min_chars:
+        if len(text) < min_episode_chars(text, min_chars=min_chars):
             continue
 
         source_ids = [message.id]
