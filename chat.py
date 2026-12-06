@@ -10,22 +10,26 @@ import ollama
 from fishaudio import FishAudio, WebSocketOptions
 from typing_extensions import final
 
-from brain.language.history import append_user
-from brain.language.history import maybe_trim_history as _maybe_trim_history
 from brain.language.language import stream_sentences
 from brain.language.llm import MODEL as CHAT_MODEL
 from brain.language.llm import stream_tokens
 from brain.language.output_guard import classify, sanitize
 from brain.system_one.feel import analyze
+from session.session import Session
+from timing import ENABLED as TIMING
+from timing import stamp as _stamp
 from voice.api.stream import REFERENCE_ID, TTS_MODEL, Player
+from voice.fish_audio.stream import stream_with_retry
 from voice.fish_audio.tag_formatting import tag_formatting
+
+# 时间线输出由 timing.py 统一控制：默认静默，export ANI_TIMING=1 打开。
 
 ani_persona = (Path(__file__).parent / "persona" / "persona.md").read_text(
     encoding="utf-8"
 )
 
 # analyze() 需要一个场景描述来判定情绪；这里给一句最小的情境。
-SCENE = "You are Ani, a 22-year-old goth girlfriend, talking with her boyfriend. "
+SCENE = "You are Ani, a 22-year-old goth girlfriend, talking with user"
 
 now = datetime.now()
 hour = now.hour
@@ -42,18 +46,16 @@ else:
 # 【最后一条】user 消息里，导致每轮的 prompt 前缀都不同、prefix cache 全废，
 # 每轮都要把整段 prompt（persona + 历史）重新 prefill（~6-12s）。
 # 把 persona 并进第一条 user，前缀就稳定了，后续轮只算新增（~0.2s）。
-messages = [
-    {
-        "role": "user",
-        "content": (
-            ani_persona
-            + "\n\n[Runtime Event: USER_CONNECTED]\n"
-            + f"It is now {now:%H:%M}, {period}.\n"
-            "The user has connected. "
-            "Initiate a natural conversation."
-        ),
-    },
-]
+session = Session(
+    seed=(
+        ani_persona
+        + "\n\n[Runtime Event: USER_CONNECTED]\n"
+        + f"It is now {now:%H:%M}, {period}.\n"
+        "The user has connected. "
+        "Initiate a natural conversation."
+    ),
+    scene_description=SCENE,
+)
 
 client = FishAudio()
 
@@ -66,7 +68,7 @@ ollama.chat(
 )
 
 
-def speak(msgs) -> str:
+def speak(msgs, scene) -> str:
     """三段解耦的流水线，各段用队列缓冲，互不阻塞。
 
     1. 生成 + 打 tag  -> text_q   （tag 后的句子就是缓冲）
@@ -81,7 +83,7 @@ def speak(msgs) -> str:
     t0 = time.perf_counter()
 
     def stamp(label: str) -> None:
-        print(f"[{time.perf_counter() - t0:7.3f}s] {label}", flush=True)
+        _stamp(label, since=t0)
 
     def produce() -> None:
         first_sentence = True
@@ -100,10 +102,11 @@ def speak(msgs) -> str:
                 # TTS。原始片段用 repr 记录，便于事后排查模型退化。
                 decision = classify(sentence, said)
                 if decision == "reject":
-                    print(
-                        f"[guard] rejected degenerate output: {sentence!r}",
-                        flush=True,
-                    )
+                    if TIMING:
+                        print(
+                            f"[guard] rejected degenerate output: {sentence!r}",
+                            flush=True,
+                        )
                     continue
 
                 if decision == "silent":
@@ -115,7 +118,7 @@ def speak(msgs) -> str:
                 # 都记录，便于排查。
                 clean_sentence = sanitize(sentence)
                 clean_said = sanitize(said)
-                if clean_sentence != sentence or clean_said != said:
+                if TIMING and (clean_sentence != sentence or clean_said != said):
                     print(
                         "[guard] sanitized: "
                         f"original={sentence!r} kept={clean_sentence!r}",
@@ -129,7 +132,7 @@ def speak(msgs) -> str:
                 # 2. Kev 开始分析第一句
                 analyze_start = time.perf_counter()
 
-                feeling = analyze(scene=SCENE, utterance=clean_said)
+                feeling = analyze(scene=scene, utterance=clean_said)
 
                 # 3. Kev 完成第一次分析
                 if first_analyze:
@@ -146,8 +149,9 @@ def speak(msgs) -> str:
             text_q.put(None)
 
     def synthesize() -> None:
-        # 单条 ws 消费 text_q；auto_flush 让句子停顿后自动 flush
-        first_text = True
+        # 单条 ws 消费 text_q；auto_flush 让句子停顿后自动 flush。
+        # 重连时 texts_iter 会重新从同一个 text_q 续读，前半段不会丢。
+        first_text = True  # 跨重试共享：只在第一次真正把文本交给 TTS 时打点
 
         def texts_iter():
             nonlocal first_text
@@ -161,8 +165,9 @@ def speak(msgs) -> str:
         chunks = 0
         first_audio = True
         try:
-            for audio in client.tts.stream_websocket(
-                texts_iter(),
+            for audio in stream_with_retry(
+                client,
+                texts_iter,
                 reference_id=REFERENCE_ID,
                 model=TTS_MODEL,
                 latency="balanced",
@@ -207,30 +212,10 @@ def speak(msgs) -> str:
     return "".join(texts)
 
 
-# 历史越长，prompt prefill 越慢，所以只保留最近几轮。但每轮都裁会让
-# prompt 前缀失效，触发 Ollama 全量 prefill（~14s）。改为超过高水位才
-# 一次性裁回低水位，把一次昂贵的 prefill 摊销到几轮。
-MAX_HISTORY_MESSAGES = 12  # 约 6 轮对话
-HIGH_WATER_MESSAGES = MAX_HISTORY_MESSAGES + 6
-
-
-def trim_history() -> None:
-    """超过高水位才批量裁剪；保留第一条（含 persona），且从 assistant 接上。"""
-    global messages
-    messages = _maybe_trim_history(messages, MAX_HISTORY_MESSAGES, HIGH_WATER_MESSAGES)
-
-
-def append_assistant(reply: str) -> None:
-    # 空回复不能入历史：会让角色交替断裂（user,user / 空 assistant），
-    # 直接导致下一轮 400 或模型"像新会话"。
-    if reply.strip():
-        messages.append({"role": "assistant", "content": reply})
-
-
 try:
     print("Ani:", flush=True)
-    reply = speak(messages)
-    append_assistant(reply)
+    reply = speak(session.messages, session.scene())
+    session.add_assistant(reply)
 
     while True:
         try:
@@ -238,12 +223,12 @@ try:
         except EOFError:
             break
 
-        trim_history()
-        append_user(messages, user_input)
+        session.trim()
+        session.add_user(user_input)
 
         print("Ani:", flush=True)
-        answer = speak(messages)
-        append_assistant(answer)
+        answer = speak(session.messages, session.scene())
+        session.add_assistant(answer)
 
 except KeyboardInterrupt:
     pass

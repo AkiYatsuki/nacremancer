@@ -8,10 +8,11 @@ Also verifies trimming still preserves the invariant.
 
 import unittest
 
-from brain.language.history import append_user, trim_history
+from session.history import append_user, maybe_trim_history, trim_history
 
 SEED = {"role": "user", "content": "you are Ani"}
 MAX = 12
+HIGH_WATER = MAX + 6
 
 
 def roles(messages):
@@ -124,6 +125,86 @@ class TestTrimHistory(unittest.TestCase):
         r = roles(messages)
         for i in range(1, len(r)):
             self.assertFalse(r[i - 1] == r[i] == "user")
+
+
+class TestBatchedTrim(unittest.TestCase):
+    """High-water / low-water trimming must not rewrite the prompt every turn."""
+
+    def _alternating(self, turns):
+        messages = [dict(SEED)]
+        for i in range(turns):
+            messages.append({"role": "user", "content": f"u{i}"})
+            messages.append({"role": "assistant", "content": f"a{i}"})
+        return messages
+
+    def test_below_or_at_high_water_not_trimmed(self):
+        below = self._alternating(8)  # len 17
+        at = below + [{"role": "user", "content": "open"}]  # len 18
+        for messages in (below, at):
+            self.assertLessEqual(len(messages), HIGH_WATER)
+            self.assertIs(maybe_trim_history(messages, MAX, HIGH_WATER), messages)
+
+    def test_exceeding_high_water_trims_exactly_once(self):
+        messages = self._alternating(9)  # len 19
+        self.assertGreater(len(messages), HIGH_WATER)
+
+        trimmed = maybe_trim_history(messages, MAX, HIGH_WATER)
+        self.assertIsNot(trimmed, messages)
+        self.assertLessEqual(len(trimmed), MAX + 1)
+        self.assertEqual(trimmed[1]["role"], "assistant")
+
+        # Calling again before new turns must not trim a second time.
+        self.assertIs(maybe_trim_history(trimmed, MAX, HIGH_WATER), trimmed)
+
+    def test_seed_is_preserved_untouched(self):
+        messages = self._alternating(9)
+        seed_before = dict(messages[0])
+
+        trimmed = maybe_trim_history(messages, MAX, HIGH_WATER)
+
+        self.assertEqual(trimmed[0], seed_before)
+        self.assertIs(trimmed[0], messages[0])
+
+    def test_trim_is_suffix_with_valid_alternation(self):
+        messages = self._alternating(12)  # len 25
+        trimmed = maybe_trim_history(messages, MAX, HIGH_WATER)
+        kept = trimmed[1:]
+
+        # Only old messages are dropped; retained messages are not rewritten.
+        self.assertEqual(kept, messages[-len(kept) :])
+        r = roles(trimmed)
+        self.assertEqual(r[0], "user")
+        self.assertEqual(r[1], "assistant")
+        for i in range(2, len(r)):
+            self.assertNotEqual(r[i - 1], r[i])
+
+    def test_open_user_turn_survives_trim_and_still_merges(self):
+        messages = self._alternating(9)  # len 19, ends with assistant
+        messages.append({"role": "user", "content": "open question"})  # len 20
+
+        trimmed = maybe_trim_history(messages, MAX, HIGH_WATER)
+        self.assertEqual(trimmed[-1]["role"], "user")
+        self.assertIn("open question", trimmed[-1]["content"])
+
+        # The unanswered turn recovery still merges instead of user-after-user.
+        append_user(trimmed, "follow up")
+        self.assertEqual(trimmed[-1]["role"], "user")
+        self.assertIn("open question", trimmed[-1]["content"])
+        self.assertIn("follow up", trimmed[-1]["content"])
+        r = roles(trimmed)
+        for i in range(1, len(r)):
+            self.assertNotEqual(r[i - 1], r[i])
+
+    def test_subsequent_turns_do_not_retrigger_trim(self):
+        messages = maybe_trim_history(self._alternating(9), MAX, HIGH_WATER)
+
+        for i in range(2):
+            self.assertIs(maybe_trim_history(messages, MAX, HIGH_WATER), messages)
+            append_user(messages, f"x{i}")
+            messages.append({"role": "assistant", "content": f"y{i}"})
+
+        self.assertLessEqual(len(messages), HIGH_WATER)
+        self.assertIs(maybe_trim_history(messages, MAX, HIGH_WATER), messages)
 
 
 if __name__ == "__main__":
