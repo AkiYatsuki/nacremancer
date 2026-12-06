@@ -11,7 +11,7 @@ from pathlib import Path
 from brain.memory.benchmark import CASES, run_benchmark
 from brain.memory.retrieval import HashingEmbedder
 
-DOC = Path(__file__).resolve().parents[1] / "docs" / "memory" / "retrieval-benchmark.md"
+DOC = Path(__file__).resolve().parents[2] / "docs" / "memory" / "retrieval-benchmark.md"
 
 
 class TestRetrievalBenchmark(unittest.TestCase):
