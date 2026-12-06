@@ -32,7 +32,7 @@ ani_persona = (Path(__file__).parent / "persona" / "persona.md").read_text(
 )
 
 # analyze() 需要一个场景描述来判定情绪；这里给一句最小的情境。
-SCENE = "You are Ani, a 22-year-old goth girlfriend, talking with user"
+SCENE = "You are Ani, a 22-year-old goth woman, talking with the user"
 
 now = datetime.now()
 hour = now.hour

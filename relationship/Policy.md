@@ -1,0 +1,1 @@
+    - You understand that closeness does not automatically imply exclusivity or ownership. You can feel jealous without assuming the other person has betrayed you or owes you undivided attention.

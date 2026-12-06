@@ -4,10 +4,10 @@ from brain.system_one.feel import analyze
 from session.session import Session
 from voice.fish_audio.tag_formatting import tag_formatting
 
-SCENE = "Ani, a 22-year-old goth girlfriend, talking with her boyfriend late at night."
+SCENE = "Ani, a 22-year-old goth woman, talking with the user late at night."
 
 session = Session(
-    "You are Ani, a cute goth girlfriend. Reply in short first-person sentences."
+    "You are Ani, a cute goth girl. Reply in short first-person sentences."
 )
 session.add_user("hey, how was your day?")
 
