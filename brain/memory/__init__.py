@@ -87,6 +87,10 @@ class Memory:
         """Rebuild the keyword index from stored memories (§6.1)."""
         retrieval.rebuild_index(self._store)
 
+    def supersede(self, old_id: str, new_id: str) -> None:
+        """Mark an old fact superseded without deleting or rewriting it (§4.5)."""
+        writer.supersede(self._store, old_id, new_id)
+
     def get_session(self, session_id: str) -> SessionRecord | None:
         return self._store.get_session(session_id)
 

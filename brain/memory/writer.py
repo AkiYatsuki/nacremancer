@@ -102,3 +102,16 @@ def append_memory(
     )
     store.insert_memory(record, sources)
     return record.id
+
+
+def supersede(store: Store, old_id: str, new_id: str) -> None:
+    """Mark ``old_id`` superseded by ``new_id`` without deleting or rewriting."""
+    if old_id == new_id:
+        raise ValueError("a memory cannot supersede itself")
+    old = store.get_memory(old_id)
+    if old is None:
+        raise ValueError(f"unknown memory {old_id!r}")
+    new = store.get_memory(new_id)
+    if new is None:
+        raise ValueError(f"unknown memory {new_id!r}")
+    store.mark_superseded(old_id, valid_until=new.valid_from)

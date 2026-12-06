@@ -271,6 +271,23 @@ class Store:
                 (at, memory_id),
             )
 
+    def mark_superseded(
+        self, memory_id: str, *, valid_until: str | None = None
+    ) -> None:
+        """Mark a memory superseded, preserving its content and provenance."""
+        with self._conn:
+            if valid_until is None:
+                self._conn.execute(
+                    "UPDATE memories SET status = 'superseded' WHERE id = ?",
+                    (memory_id,),
+                )
+            else:
+                self._conn.execute(
+                    "UPDATE memories SET status = 'superseded', "
+                    "valid_until = COALESCE(valid_until, ?) WHERE id = ?",
+                    (valid_until, memory_id),
+                )
+
     # -- maintenance -------------------------------------------------------
 
     def backup(self, dest: str | Path) -> None:
