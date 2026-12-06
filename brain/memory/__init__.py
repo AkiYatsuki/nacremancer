@@ -1,9 +1,15 @@
 """Public entry point for the memory system.
 
-MEMORY.md §9 keeps the surface small: archive, ``remember``, ``recall``,
-working state, and ``supersede``. ``Memory`` consumes the ``session``
-package's data but never imports it back, so the dependency direction stays
-``session -> memory``.
+``Memory`` is the shipped surface described in MEMORY.md §9, grouped by role:
+archive (``record_message`` / ``get_messages`` / ``get_session``), write
+(``remember`` / ``get_memory*`` / ``find_memory_for_source``), read/recall
+(``recall`` / ``facts``), temporal updates (``supersede``), session working
+state and extraction (``get_session_state`` / ``update_session_state`` /
+``extract_session``), and maintenance (``rebuild_index`` /
+``rebuild_semantic_index`` / ``backup`` / ``export`` / ``close``).
+
+``Memory`` consumes the ``session`` package's data but never imports it back,
+so the dependency direction stays ``session -> memory``.
 """
 
 import uuid
