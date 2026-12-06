@@ -31,8 +31,8 @@ except Exception:  # relationship is best-effort
 
 session = Session(
     "You are Ani, a cute goth girl. Reply in short first-person sentences."
+    "\n\nUser: hey, how was your day?"
 )
-session.add_user("hey, how was your day?")
 
 
 def main():
