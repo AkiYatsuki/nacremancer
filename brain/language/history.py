@@ -22,6 +22,22 @@ def trim_history(messages: list[dict], max_messages: int) -> list[dict]:
     return [messages[0], *tail]
 
 
+def maybe_trim_history(
+    messages: list[dict], max_messages: int, high_water_messages: int
+) -> list[dict]:
+    """Batch trimming: only trim once history grows past ``high_water_messages``,
+    then fall back to the existing ``max_messages`` retained size (low-water).
+
+    Trimming on every turn once the low-water mark is reached rewrites the
+    prompt prefix each time, which defeats Ollama's KV-cache reuse and forces a
+    full re-prefill of the conversation. Letting history grow to the high-water
+    mark amortizes that cost over several turns.
+    """
+    if len(messages) <= high_water_messages:
+        return messages
+    return trim_history(messages, max_messages)
+
+
 def append_user(messages: list[dict], text: str) -> None:
     """Append a user turn, preserving role alternation.
 
