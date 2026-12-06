@@ -7,6 +7,7 @@ prefix and the current user message keep room to breathe.
 """
 
 from brain.memory.models import MemoryResult
+from brain.memory.session import WorkingState
 
 _HEADER = (
     "<recalled_context>\n"
@@ -38,6 +39,23 @@ def _format_item(result: MemoryResult) -> str:
 
 def _render(items: list[str]) -> str:
     return f"{_HEADER}\n" + "\n\n".join(items) + _FOOTER
+
+
+def build_session_state_context(state: WorkingState | None) -> str:
+    """Render the ``[Active session state]`` slot (§7), or '' when empty."""
+    if state is None:
+        return ""
+    fields = (
+        ("topic", state.topic),
+        ("active_project", state.active_project),
+        ("unresolved_question", state.unresolved_question),
+        ("near_term_plan", state.near_term_plan),
+        ("recent_context", state.recent_context),
+    )
+    lines = [f"{name}: {value.strip()}" for name, value in fields if value]
+    if not lines:
+        return ""
+    return "<session_state>\n" + "\n".join(lines) + "\n</session_state>"
 
 
 def build_recalled_context(
@@ -82,6 +100,7 @@ def inject_recall(
     *,
     token_budget: int = 300,
     count_tokens=approx_tokens,
+    session_state: WorkingState | None = None,
 ) -> list[dict]:
     """Return a copy of ``messages`` with recall attached to the latest user turn.
 
@@ -91,12 +110,14 @@ def inject_recall(
     user turn to attach to, the messages are returned unchanged.
     """
     output = [dict(message) for message in messages]
-    block = build_recalled_context(
+    recall_block = build_recalled_context(
         results,
         token_budget=token_budget,
         count_tokens=count_tokens,
         recent_messages=messages,
     )
+    state_block = build_session_state_context(session_state)
+    block = "\n\n".join(part for part in (state_block, recall_block) if part)
     if not block:
         return output
 

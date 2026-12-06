@@ -12,7 +12,7 @@ from pathlib import Path
 from brain.memory.models import MemoryRecord, MemorySource, MessageRecord, SessionRecord
 
 # Bump when a migration is added; each entry upgrades v(n) -> v(n+1).
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 _MIGRATIONS: dict[int, list[str]] = {
     1: [
@@ -121,6 +121,19 @@ _MIGRATIONS: dict[int, list[str]] = {
         """,
         "CREATE INDEX IF NOT EXISTS idx_memory_links_linked "
         "ON memory_links(linked_memory_id)",
+    ],
+    6: [
+        """
+        CREATE TABLE IF NOT EXISTS working_state (
+            session_id          TEXT PRIMARY KEY,
+            topic               TEXT,
+            active_project      TEXT,
+            unresolved_question TEXT,
+            near_term_plan      TEXT,
+            recent_context      TEXT,
+            updated_at          TEXT NOT NULL
+        )
+        """,
     ],
 }
 
@@ -277,6 +290,54 @@ class Store:
             (memory_id,),
         ).fetchall()
         return [row["linked_memory_id"] for row in rows]
+
+    def find_memory_by_source(self, message_id: str, kind: str) -> MemoryRecord | None:
+        """A memory of ``kind`` already citing ``message_id`` (idempotent writes)."""
+        row = self._conn.execute(
+            f"SELECT m.{self._MEMORY_COLUMNS.replace(', ', ', m.')} "
+            "FROM memories m JOIN memory_sources s ON s.memory_id = m.id "
+            "WHERE s.message_id = ? AND m.kind = ? LIMIT 1",
+            (message_id, kind),
+        ).fetchone()
+        return MemoryRecord(**dict(row)) if row else None
+
+    # -- working state (§3.3, §9) -----------------------------------------
+
+    def get_working_state(self, session_id: str) -> dict | None:
+        row = self._conn.execute(
+            "SELECT topic, active_project, unresolved_question, "
+            "near_term_plan, recent_context, updated_at "
+            "FROM working_state WHERE session_id = ?",
+            (session_id,),
+        ).fetchone()
+        return dict(row) if row else None
+
+    def upsert_working_state(
+        self, session_id: str, values: dict, updated_at: str
+    ) -> None:
+        with self._conn:
+            self._conn.execute(
+                "INSERT INTO working_state "
+                "(session_id, topic, active_project, unresolved_question, "
+                "near_term_plan, recent_context, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT(session_id) DO UPDATE SET "
+                "topic = excluded.topic, "
+                "active_project = excluded.active_project, "
+                "unresolved_question = excluded.unresolved_question, "
+                "near_term_plan = excluded.near_term_plan, "
+                "recent_context = excluded.recent_context, "
+                "updated_at = excluded.updated_at",
+                (
+                    session_id,
+                    values.get("topic"),
+                    values.get("active_project"),
+                    values.get("unresolved_question"),
+                    values.get("near_term_plan"),
+                    values.get("recent_context"),
+                    updated_at,
+                ),
+            )
 
     # -- full-text index ---------------------------------------------------
 

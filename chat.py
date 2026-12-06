@@ -15,7 +15,7 @@ from brain.language.language import stream_sentences
 from brain.language.llm import MODEL as CHAT_MODEL
 from brain.language.llm import stream_tokens
 from brain.language.output_guard import classify, sanitize
-from brain.memory import Memory
+from brain.memory import Memory, WorkingState
 from brain.memory.context import inject_recall
 from brain.system_one.feel import analyze
 from session.session import Session
@@ -79,12 +79,23 @@ def _record(role: str, content: str) -> None:
 
 
 def _prompt_with_recall(messages: list[dict], query: str) -> list[dict]:
-    """Archive the user turn, then inject relevant episodes within budget."""
+    """Archive the user turn, then inject session state + relevant episodes."""
     if memory is None:
         return messages
     _record("user", query)
     try:
-        return inject_recall(messages, memory.recall(query))
+        memory.update_session_state(
+            memory_session_id,
+            WorkingState(
+                topic=query[:120],
+                recent_context=messages[-1]["content"][:240] if messages else None,
+            ),
+        )
+        return inject_recall(
+            messages,
+            memory.recall(query),
+            session_state=memory.get_session_state(memory_session_id),
+        )
     except Exception:
         return messages
 
@@ -267,3 +278,10 @@ try:
 
 except KeyboardInterrupt:
     pass
+finally:
+    # Session boundary: extract durable episodes (and a reflection) once.
+    if memory is not None:
+        try:
+            memory.extract_session(memory_session_id)
+        except Exception:
+            pass

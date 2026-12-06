@@ -1,16 +1,16 @@
 """Public entry point for the memory system.
 
-MEMORY.md §9 keeps the surface small. This phase adds ``remember`` (validated
-episode provenance); ``recall`` / working state / ``supersede`` land in later
-phases. ``Memory`` consumes the ``session`` package's data but never imports it
-back, so the dependency direction stays ``session -> memory``.
+MEMORY.md §9 keeps the surface small: archive, ``remember``, ``recall``,
+working state, and ``supersede``. ``Memory`` consumes the ``session``
+package's data but never imports it back, so the dependency direction stays
+``session -> memory``.
 """
 
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-from brain.memory import retrieval, writer
+from brain.memory import extract, retrieval, writer
 from brain.memory.models import (
     ROLES,
     MemoryCandidate,
@@ -20,6 +20,7 @@ from brain.memory.models import (
     MessageRecord,
     SessionRecord,
 )
+from brain.memory.session import WorkingState
 from brain.memory.store import Store
 
 __all__ = [
@@ -30,6 +31,7 @@ __all__ = [
     "MemorySource",
     "MessageRecord",
     "SessionRecord",
+    "WorkingState",
     "ROLES",
 ]
 
@@ -95,6 +97,37 @@ class Memory:
         """Source episodes a reflection links to (its supporting evidence)."""
         linked = self._store.get_linked_memory_ids(memory_id)
         return [record for record in map(self._store.get_memory, linked) if record]
+
+    def find_memory_for_source(self, message_id: str, kind: str) -> MemoryRecord | None:
+        """A memory of ``kind`` already citing ``message_id`` (idempotency)."""
+        return self._store.find_memory_by_source(message_id, kind)
+
+    # -- working state (§3.3, §9) ------------------------------------------
+
+    def get_session_state(self, session_id: str) -> WorkingState:
+        """Load current working state (empty state if none was stored)."""
+        row = self._store.get_working_state(session_id)
+        return WorkingState(**row) if row else WorkingState()
+
+    def update_session_state(self, session_id: str, state: WorkingState) -> None:
+        """Replace ephemeral working state for a session."""
+        self._store.upsert_working_state(
+            session_id,
+            {
+                "topic": state.topic,
+                "active_project": state.active_project,
+                "unresolved_question": state.unresolved_question,
+                "near_term_plan": state.near_term_plan,
+                "recent_context": state.recent_context,
+            },
+            self._now(),
+        )
+
+    # -- extraction at a session boundary (§5.2–§5.3) ----------------------
+
+    def extract_session(self, session_id: str) -> list[str]:
+        """Create provenance-backed episodes (and a reflection) for a session."""
+        return extract.extract_session(self, session_id)
 
     def recall(self, query: str, limit: int = 5) -> list[MemoryResult]:
         """Return relevant memories with source metadata (§9)."""
