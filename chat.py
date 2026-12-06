@@ -1,15 +1,14 @@
+import logging
 import queue
 import re
 import threading
 import time
 import uuid
-from asyncio.tasks import wait_for
 from datetime import datetime
 from pathlib import Path
 
 import ollama
 from fishaudio import FishAudio, WebSocketOptions
-from typing_extensions import final
 
 from brain.language.language import stream_sentences
 from brain.language.llm import MODEL as CHAT_MODEL
@@ -18,6 +17,14 @@ from brain.language.output_guard import classify, sanitize
 from brain.memory import Memory, WorkingState
 from brain.memory.context import inject_recall
 from brain.system_one.feel import analyze
+from relationship import Relationship
+from relationship.render import (
+    ensure_identity,
+    ensure_record_after_interaction,
+    inject_relationship_context,
+    relationship_context,
+    run_session_boundary,
+)
 from session.session import Session
 from timing import ENABLED as TIMING
 from timing import stamp as _stamp
@@ -27,12 +34,14 @@ from voice.fish_audio.tag_formatting import tag_formatting
 
 # 时间线输出由 timing.py 统一控制：默认静默，export ANI_TIMING=1 打开。
 
+logger = logging.getLogger(__name__)
+
 ani_persona = (Path(__file__).parent / "persona" / "persona.md").read_text(
     encoding="utf-8"
 )
 
 # analyze() 需要一个场景描述来判定情绪；这里给一句最小的情境。
-SCENE = "You are Ani, a 22-year-old goth girlfriend, talking with user"
+SCENE = "You are Ani, a 22-year-old goth woman, talking with the user"
 
 now = datetime.now()
 hour = now.hour
@@ -64,23 +73,49 @@ session = Session(
 try:
     memory = Memory()
     memory_session_id = f"session-{uuid.uuid4().hex[:12]}"
-except Exception:
+except Exception:  # memory is best-effort
+    logger.debug("memory unavailable; continuing without archive", exc_info=True)
     memory = None
     memory_session_id = None
 
+# Relationship is best-effort too: chat keeps working if the domain store is
+# unavailable. Subjects are created at startup, but the durable record is only
+# created after the first real user input (§8.1). No MCP or model tool calls.
+OWNER_SUBJECT_ID = "subj_ani"
+USER_SUBJECT_ID = "subj_user"
+USER_CHANNEL_ALIAS = "local"
+
+try:
+    relationship = Relationship()
+except Exception:  # relationship is best-effort
+    logger.debug("relationship store unavailable; continuing without it", exc_info=True)
+    relationship = None
+
+if relationship is not None:
+    try:
+        ensure_identity(
+            relationship,
+            owner_id=OWNER_SUBJECT_ID,
+            target_id=USER_SUBJECT_ID,
+            platform=USER_CHANNEL_ALIAS,
+            external_id=USER_SUBJECT_ID,
+        )
+    except Exception:  # subject setup is best-effort
+        logger.debug("relationship subject setup failed", exc_info=True)
+
 
 def _record(role: str, content: str) -> None:
-    if memory is None or not content.strip():
+    if memory is None or memory_session_id is None or not content.strip():
         return
     try:
         memory.record_message(memory_session_id, role, content)
-    except Exception:
-        pass
+    except Exception:  # archive is best-effort
+        logger.debug("failed to record %s message", role, exc_info=True)
 
 
 def _prompt_with_recall(messages: list[dict], query: str) -> list[dict]:
     """Archive the user turn, then inject session state + relevant episodes."""
-    if memory is None:
+    if memory is None or memory_session_id is None:
         return messages
     _record("user", query)
     try:
@@ -96,7 +131,26 @@ def _prompt_with_recall(messages: list[dict], query: str) -> list[dict]:
             memory.recall(query),
             session_state=memory.get_session_state(memory_session_id),
         )
-    except Exception:
+    except Exception:  # recall is best-effort
+        logger.debug("recall injection failed", exc_info=True)
+        return messages
+
+
+def _with_relationship_context(messages: list[dict]) -> list[dict]:
+    """Attach the current relationship state as a non-authoritative instruction."""
+    if relationship is None:
+        return messages
+    try:
+        return inject_relationship_context(
+            messages,
+            relationship_context(
+                relationship,
+                target_id=USER_SUBJECT_ID,
+                owner_id=OWNER_SUBJECT_ID,
+            ),
+        )
+    except Exception:  # context injection is best-effort
+        logger.debug("relationship context injection failed", exc_info=True)
         return messages
 
 
@@ -257,7 +311,7 @@ def speak(msgs, scene) -> str:
 
 try:
     print("Ani:", flush=True)
-    reply = speak(session.messages, session.scene())
+    reply = speak(_with_relationship_context(session.messages), session.scene())
     session.add_assistant(reply)
     _record("assistant", reply)
 
@@ -270,8 +324,21 @@ try:
         session.trim()
         session.add_user(user_input)
 
+        # First real user input is the meaningful direct interaction (§8.1).
+        if relationship is not None:
+            try:
+                ensure_record_after_interaction(
+                    relationship,
+                    owner_id=OWNER_SUBJECT_ID,
+                    target_id=USER_SUBJECT_ID,
+                )
+            except Exception:  # record creation is best-effort
+                logger.debug("relationship record creation failed", exc_info=True)
+
         print("Ani:", flush=True)
-        prompt = _prompt_with_recall(session.messages, user_input)
+        prompt = _with_relationship_context(
+            _prompt_with_recall(session.messages, user_input)
+        )
         answer = speak(prompt, session.scene())
         session.add_assistant(answer)
         _record("assistant", answer)
@@ -280,8 +347,19 @@ except KeyboardInterrupt:
     pass
 finally:
     # Session boundary: extract durable episodes (and a reflection) once.
-    if memory is not None:
+    if memory is not None and memory_session_id is not None:
         try:
             memory.extract_session(memory_session_id)
-        except Exception:
-            pass
+        except Exception:  # extraction is best-effort
+            logger.debug("session extraction failed", exc_info=True)
+    # One dormancy/wake review at the session boundary (§8.2); never per message.
+    if relationship is not None:
+        try:
+            run_session_boundary(
+                relationship,
+                [USER_SUBJECT_ID],
+                owner_id=OWNER_SUBJECT_ID,
+                interacted=True,
+            )
+        except Exception:  # boundary review is best-effort
+            logger.debug("relationship session boundary failed", exc_info=True)
