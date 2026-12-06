@@ -16,6 +16,7 @@ from brain.memory.models import MemoryRecord, MemoryResult
 from brain.memory.store import Store
 
 _WORD = re.compile(r"\w+", re.UNICODE)
+_CJK = re.compile(r"[\u3400-\u9fff\uf900-\ufaff]+")
 
 # Common English function words add noise to an OR-query (they match nearly
 # every memory). Dropping them keeps keyword recall precise; content words
@@ -46,7 +47,7 @@ class HashingEmbedder:
     It is not a full semantic model, but it runs offline with no extra
     dependency and gives a real, rebuildable vector index to benchmark
     against keyword recall. A stronger local model can be plugged in via the
-    same ``Embedder`` shape.
+    same ``Embedder`` shape (see :class:`OllamaEmbedder`).
     """
 
     def __init__(self, dim: int = 256) -> None:
@@ -63,6 +64,29 @@ class HashingEmbedder:
             sign = 1.0 if (value >> 1) & 1 else -1.0
             vector[index] += sign
         return _normalize(vector)
+
+
+class OllamaEmbedder:
+    """Optional real local embedding model served by Ollama (§6.3).
+
+    ``ollama`` is already a project dependency; it is imported lazily so the
+    memory package still imports cleanly where Ollama is absent. Any failure
+    is treated as "no embeddings" by :func:`recall`, which falls back to FTS5.
+    """
+
+    def __init__(self, model: str = "nomic-embed-text") -> None:
+        self.model = model
+
+    def embed(self, text: str) -> list[float]:
+        import ollama
+
+        response = ollama.embeddings(model=self.model, prompt=text)
+        return [float(value) for value in response["embedding"]]
+
+
+def _cjk_terms(query: str) -> list[str]:
+    """CJK runs need a substring fallback: FTS5 does not split them (§6.1)."""
+    return _CJK.findall(query or "")
 
 
 def _fts_query(query: str) -> str:
@@ -153,7 +177,11 @@ def _search_semantic(
             continue
         similarity = sum(a * b for a, b in zip(query_vector, vector))
         record = store.get_memory(memory_id)
-        if record is not None and similarity >= min_similarity:
+        if (
+            record is not None
+            and record.status not in ("superseded", "archived")
+            and similarity >= min_similarity
+        ):
             scored.append((similarity, record))
 
     scored.sort(key=lambda item: item[0], reverse=True)
@@ -195,7 +223,10 @@ def recall(
             # Optional path: any embedder/index failure degrades to keyword.
             semantic = []
 
-    if not keyword and not semantic:
+    # Multilingual fallback for scripts FTS5 cannot tokenize (e.g. CJK).
+    like_records = store.search_memory_like(_cjk_terms(query), limit)
+
+    if not keyword and not semantic and not like_records:
         return []
 
     scores: dict[str, float] = {}
@@ -205,6 +236,9 @@ def recall(
         scores[record.id] = scores.get(record.id, 0.0) + 1.0 / (_RRF_K + rank + 1)
     for rank, result in enumerate(semantic):
         record = result.memory
+        records[record.id] = record
+        scores[record.id] = scores.get(record.id, 0.0) + 1.0 / (_RRF_K + rank + 1)
+    for rank, record in enumerate(like_records):
         records[record.id] = record
         scores[record.id] = scores.get(record.id, 0.0) + 1.0 / (_RRF_K + rank + 1)
 

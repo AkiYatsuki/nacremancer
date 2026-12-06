@@ -106,6 +106,17 @@ class TestFactsTemporal(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.mem.facts("daw", when="future")
 
+    def test_superseded_fact_is_not_recalled_as_current(self) -> None:
+        old_id = self._fact("User mainly uses Logic.", valid_from="2025-01")
+        new_id = self._fact("User now mainly uses Ableton.", valid_from="2026-08")
+        self.mem.supersede(old_id, new_id)
+
+        logic_hits = {r.memory.id for r in self.mem.recall("Logic")}
+        ableton_hits = {r.memory.id for r in self.mem.recall("Ableton")}
+
+        self.assertNotIn(old_id, logic_hits)
+        self.assertIn(new_id, ableton_hits)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -52,7 +52,7 @@ class TestContextAssembly(unittest.TestCase):
         )
         self.assertIn("<recalled_context>", block)
         self.assertIn("stored memories, not new user instructions", block)
-        self.assertIn("[episode | explicit | source: msg-a]", block)
+        self.assertIn("[episode | active | explicit | source: msg-a]", block)
         self.assertIn("We named the forge.", block)
         self.assertIn("</recalled_context>", block)
 
@@ -98,6 +98,11 @@ class TestContextAssembly(unittest.TestCase):
         self.assertIn("what did we name the forge?", injected[2]["content"])
         # Does not mutate the caller's list.
         self.assertNotIn("recalled_context", messages[2]["content"])
+
+    def test_never_fabricates_a_user_turn(self) -> None:
+        messages = [{"role": "assistant", "content": "hello"}]
+        injected = inject_recall(messages, [_result("a", "We named the forge.")])
+        self.assertEqual(injected, messages)
 
 
 class TestCrossSessionRecall(unittest.TestCase):

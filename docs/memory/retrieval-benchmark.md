@@ -11,19 +11,20 @@ python -m brain.memory.benchmark
 - 12 synthetic Ani-specific episodes from `brain/memory/benchmark.py`.
 - Recall limit: top 3.
 - Keyword: SQLite FTS5 + `bm25`, stopwords dropped.
-- Semantic: optional `HashingEmbedder` side index, fused with keyword hits by
-  reciprocal-rank fusion. A conservative cosine floor of `0.3` lets recall
-  abstain instead of returning a weak neighbour.
+- Semantic: optional local embedding index. The offline benchmark uses
+  `HashingEmbedder`; `OllamaEmbedder` is available for a real local model
+  served by Ollama. Fused with keyword hits by reciprocal-rank fusion, with a
+  conservative cosine floor of `0.3` so recall can abstain.
 - Metrics: paraphrase recall@3 (expected episode returned) and false-memory
   rate (unrelated abstention queries that returned anything).
 
 ## Results
 
-| Metric | Keyword | Semantic (+ keyword) |
-| --- | ---: | ---: |
-| Paraphrase recall@3 | 0.0833 | 0.0833 |
-| False-memory rate | 0.0 | 0.0 |
-| Keyword-probe recall@3 | 1.0 | 1.0 |
+| Metric                 | Keyword | Semantic (+ keyword) |
+| ---------------------- | ------: | -------------------: |
+| Paraphrase recall@3    |  0.0833 |               0.0833 |
+| False-memory rate      |     0.0 |                  0.0 |
+| Keyword-probe recall@3 |     1.0 |                  1.0 |
 
 ## Interpretation
 

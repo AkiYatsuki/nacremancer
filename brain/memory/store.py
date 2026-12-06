@@ -286,16 +286,30 @@ class Store:
             self._conn.execute("INSERT INTO memory_fts(memory_fts) VALUES ('rebuild')")
 
     def search_memory_fts(
-        self, match: str, limit: int
+        self,
+        match: str,
+        limit: int,
+        *,
+        exclude_statuses: tuple[str, ...] = ("superseded", "archived"),
     ) -> list[tuple[MemoryRecord, float]]:
-        """Return ``(memory, bm25)`` pairs, best match first."""
+        """Return ``(memory, bm25)`` pairs, best match first.
+
+        Superseded/archived records are excluded by default so recall never
+        presents an old version as current (§4.5, §6.2).
+        """
+        status_sql = ""
+        status_params: tuple[str, ...] = ()
+        if exclude_statuses:
+            placeholders = ", ".join("?" for _ in exclude_statuses)
+            status_sql = f" AND m.status NOT IN ({placeholders})"
+            status_params = tuple(exclude_statuses)
         rows = self._conn.execute(
             "SELECT m.id, m.kind, m.content, m.subject, m.confidence, m.status, "
             "m.recorded_at, m.valid_from, m.valid_until, m.importance, "
             "m.last_recalled_at, bm25(memory_fts) AS rank "
             "FROM memory_fts JOIN memories m ON m.rowid = memory_fts.rowid "
-            "WHERE memory_fts MATCH ? ORDER BY rank LIMIT ?",
-            (match, limit),
+            f"WHERE memory_fts MATCH ?{status_sql} ORDER BY rank LIMIT ?",
+            (match, *status_params, limit),
         ).fetchall()
         return [
             (
@@ -304,6 +318,30 @@ class Store:
             )
             for row in rows
         ]
+
+    def search_memory_like(
+        self,
+        terms: list[str],
+        limit: int,
+        *,
+        exclude_statuses: tuple[str, ...] = ("superseded", "archived"),
+    ) -> list[MemoryRecord]:
+        """Substring fallback for languages FTS5 does not tokenize (§6.1)."""
+        if not terms:
+            return []
+        clauses = " OR ".join("m.content LIKE ?" for _ in terms)
+        status_sql = ""
+        status_params: tuple[str, ...] = ()
+        if exclude_statuses:
+            placeholders = ", ".join("?" for _ in exclude_statuses)
+            status_sql = f" AND m.status NOT IN ({placeholders})"
+            status_params = tuple(exclude_statuses)
+        rows = self._conn.execute(
+            f"SELECT {self._MEMORY_COLUMNS} FROM memories m "
+            f"WHERE ({clauses}){status_sql} ORDER BY m.rowid LIMIT ?",
+            (*[f"%{term}%" for term in terms], *status_params, limit),
+        ).fetchall()
+        return [MemoryRecord(**dict(row)) for row in rows]
 
     def touch_recalled(self, memory_id: str, at: str) -> None:
         with self._conn:
@@ -405,8 +443,11 @@ class Store:
         """Consistent copy via SQLite's online backup API."""
         dest = Path(dest)
         dest.parent.mkdir(parents=True, exist_ok=True)
-        with sqlite3.connect(dest) as target:
+        target = sqlite3.connect(dest)
+        try:
             self._conn.backup(target)
+        finally:
+            target.close()
 
     def export_dict(self) -> dict:
         """Portable full-archive dump (sessions + messages)."""

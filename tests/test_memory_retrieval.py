@@ -77,6 +77,19 @@ class TestFtsRecall(unittest.TestCase):
         self._episode("s4", "something", "Something durable happened.")
         self.assertEqual(self.mem.recall("nonexistentterm"), [])
 
+    def test_cjk_substring_fallback(self) -> None:
+        message_id = self.mem.record_message("s5", "user", "我们给项目起名罗西南特")
+        memory_id = self.mem.remember(
+            MemoryCandidate(
+                kind="episode",
+                content="我们给项目起名罗西南特。",
+                source_message_ids=[message_id],
+            )
+        )
+
+        # FTS5 does not split CJK runs; the substring fallback must still find it.
+        self.assertIn(memory_id, [r.memory.id for r in self.mem.recall("罗西南特")])
+
 
 if __name__ == "__main__":
     unittest.main()

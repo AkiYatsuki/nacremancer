@@ -30,7 +30,8 @@ def _source_label(result: MemoryResult) -> str:
 def _format_item(result: MemoryResult) -> str:
     memory = result.memory
     return (
-        f"[{memory.kind} | {memory.confidence} | source: {_source_label(result)}]\n"
+        f"[{memory.kind} | {memory.status} | {memory.confidence} "
+        f"| source: {_source_label(result)}]\n"
         f"{memory.content.strip()}"
     )
 
@@ -84,8 +85,10 @@ def inject_recall(
 ) -> list[dict]:
     """Return a copy of ``messages`` with recall attached to the latest user turn.
 
-    Only the final user message changes, so the stable prompt prefix used for
-    KV-cache reuse is preserved.
+    Recalled memories never become their own fake user message (§7): they are
+    a labelled section prepended to the real current user message, so the
+    stable prompt prefix used for KV-cache reuse is preserved. If there is no
+    user turn to attach to, the messages are returned unchanged.
     """
     output = [dict(message) for message in messages]
     block = build_recalled_context(
@@ -102,5 +105,4 @@ def inject_recall(
             output[index]["content"] = f"{block}\n\n{output[index]['content']}"
             return output
 
-    output.append({"role": "user", "content": block})
     return output
