@@ -11,7 +11,7 @@ from fishaudio import FishAudio, WebSocketOptions
 from typing_extensions import final
 
 from brain.language.history import append_user
-from brain.language.history import trim_history as _trim_history
+from brain.language.history import maybe_trim_history as _maybe_trim_history
 from brain.language.language import stream_sentences
 from brain.language.llm import MODEL as CHAT_MODEL
 from brain.language.llm import stream_tokens
@@ -207,46 +207,17 @@ def speak(msgs) -> str:
     return "".join(texts)
 
 
-warmup_thread: threading.Thread | None = None
-
-
-def start_rocinante_warmup() -> None:
-    global warmup_thread
-
-    def warmup() -> None:
-        try:
-            ollama.chat(
-                model=CHAT_MODEL,
-                messages=[{"role": "user", "content": "hi"}],
-                options={"num_predict": 1},
-                keep_alive="30m",
-            )
-            print("[warmup] Rocinante ready", flush=True)
-        except Exception as exc:
-            print(f"[warmup] failed: {exc}", flush=True)
-
-    warmup_thread = threading.Thread(
-        target=warmup,
-        name="rocinante-warmup",
-        daemon=True,
-    )
-    warmup_thread.start()
-
-
-def wait_for_rocinante() -> None:
-    if warmup_thread is not None:
-        warmup_thread.join()
-
-
-# 每轮都要把整段 prompt 重新 prefill（~170 tok/s），历史越长首句越慢，
-# 所以只保留最近几轮，避免线性增长。
+# 历史越长，prompt prefill 越慢，所以只保留最近几轮。但每轮都裁会让
+# prompt 前缀失效，触发 Ollama 全量 prefill（~14s）。改为超过高水位才
+# 一次性裁回低水位，把一次昂贵的 prefill 摊销到几轮。
 MAX_HISTORY_MESSAGES = 12  # 约 6 轮对话
+HIGH_WATER_MESSAGES = MAX_HISTORY_MESSAGES + 6
 
 
 def trim_history() -> None:
-    """保留第一条（含 persona）+ 最近若干条，且保证角色从 assistant 接上。"""
+    """超过高水位才批量裁剪；保留第一条（含 persona），且从 assistant 接上。"""
     global messages
-    messages = _trim_history(messages, MAX_HISTORY_MESSAGES)
+    messages = _maybe_trim_history(messages, MAX_HISTORY_MESSAGES, HIGH_WATER_MESSAGES)
 
 
 def append_assistant(reply: str) -> None:
@@ -261,16 +232,11 @@ try:
     reply = speak(messages)
     append_assistant(reply)
 
-    start_rocinante_warmup()
-
     while True:
         try:
             user_input = input("You: ")
         except EOFError:
             break
-
-        # 用户打字, 后台预热
-        wait_for_rocinante()
 
         trim_history()
         append_user(messages, user_input)
@@ -278,9 +244,6 @@ try:
         print("Ani:", flush=True)
         answer = speak(messages)
         append_assistant(answer)
-
-        # 为下一轮预热
-        start_rocinante_warmup()
 
 except KeyboardInterrupt:
     pass
