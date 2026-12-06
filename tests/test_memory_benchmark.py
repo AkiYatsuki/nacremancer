@@ -8,7 +8,7 @@ dependency is kept on by default (MEMORY.md §10 Phase 4).
 import unittest
 from pathlib import Path
 
-from brain.memory.benchmark import run_benchmark
+from brain.memory.benchmark import CASES, run_benchmark
 from brain.memory.retrieval import HashingEmbedder
 
 DOC = Path(__file__).resolve().parents[1] / "docs" / "memory" / "retrieval-benchmark.md"
@@ -18,7 +18,8 @@ class TestRetrievalBenchmark(unittest.TestCase):
     def test_reports_recall_and_false_memory_rates(self) -> None:
         result = run_benchmark(embedder=HashingEmbedder())
 
-        self.assertEqual(result["cases"], 12)
+        self.assertGreaterEqual(result["cases"], 30)
+        self.assertLessEqual(result["cases"], 50)
         for key in (
             "keyword_paraphrase_recall",
             "semantic_paraphrase_recall",
@@ -31,6 +32,18 @@ class TestRetrievalBenchmark(unittest.TestCase):
         # Distinctive keyword probes must still hit every seeded episode.
         self.assertEqual(result["keyword_probe_recall"], 1.0)
         self.assertEqual(result["semantic_probe_recall"], 1.0)
+
+    def test_cases_are_ani_specific_and_multilingual(self) -> None:
+        self.assertEqual(len({case["name"] for case in CASES}), len(CASES))
+        for case in CASES:
+            for field in ("memory", "message", "keyword", "paraphrase", "abstain"):
+                self.assertTrue(case[field], f"{case['name']} missing {field}")
+        # Realistic Ani conversations mix Chinese and English.
+        has_cjk = any(
+            any("\u4e00" <= ch <= "\u9fff" for ch in c["memory"]) for c in CASES
+        )
+        has_ascii = any(c["memory"].isascii() for c in CASES)
+        self.assertTrue(has_cjk and has_ascii)
 
     def test_keyword_only_run_matches_itself(self) -> None:
         result = run_benchmark(embedder=None)
