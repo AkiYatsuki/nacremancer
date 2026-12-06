@@ -1,19 +1,35 @@
-"""Public entry point for the memory system (Phase 0: archive only).
+"""Public entry point for the memory system.
 
-MEMORY.md §9 keeps the surface small. Only the archive methods exist now;
-``remember`` / ``recall`` / working state / ``supersede`` land in later phases.
-``Memory`` consumes the ``session`` package's data but never imports it back,
-so the dependency direction stays ``session -> memory``.
+MEMORY.md §9 keeps the surface small. This phase adds ``remember`` (validated
+episode provenance); ``recall`` / working state / ``supersede`` land in later
+phases. ``Memory`` consumes the ``session`` package's data but never imports it
+back, so the dependency direction stays ``session -> memory``.
 """
 
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-from brain.memory.models import ROLES, MessageRecord, SessionRecord
+from brain.memory import writer
+from brain.memory.models import (
+    ROLES,
+    MemoryCandidate,
+    MemoryRecord,
+    MemorySource,
+    MessageRecord,
+    SessionRecord,
+)
 from brain.memory.store import Store
 
-__all__ = ["Memory", "MessageRecord", "SessionRecord", "ROLES"]
+__all__ = [
+    "Memory",
+    "MemoryCandidate",
+    "MemoryRecord",
+    "MemorySource",
+    "MessageRecord",
+    "SessionRecord",
+    "ROLES",
+]
 
 DEFAULT_DB_PATH = Path("data") / "memory" / "ani_memory.sqlite3"
 
@@ -48,6 +64,18 @@ class Memory:
     def get_messages(self, session_id: str) -> list[MessageRecord]:
         """Exact archived messages for a session, in order."""
         return self._store.get_messages(session_id)
+
+    # -- derived memories --------------------------------------------------
+
+    def remember(self, candidate: MemoryCandidate) -> str:
+        """Validate provenance and append a derived memory; return its id."""
+        return writer.append_memory(self._store, candidate, self._now())
+
+    def get_memory(self, memory_id: str) -> MemoryRecord | None:
+        return self._store.get_memory(memory_id)
+
+    def get_memory_sources(self, memory_id: str) -> list[MemorySource]:
+        return self._store.get_memory_sources(memory_id)
 
     def get_session(self, session_id: str) -> SessionRecord | None:
         return self._store.get_session(session_id)

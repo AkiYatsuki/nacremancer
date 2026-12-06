@@ -9,10 +9,10 @@ can never lose archive records.
 import sqlite3
 from pathlib import Path
 
-from brain.memory.models import MessageRecord, SessionRecord
+from brain.memory.models import MemoryRecord, MemorySource, MessageRecord, SessionRecord
 
 # Bump when a migration is added; each entry upgrades v(n) -> v(n+1).
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 _MIGRATIONS: dict[int, list[str]] = {
     1: [
@@ -36,6 +36,38 @@ _MIGRATIONS: dict[int, list[str]] = {
         )
         """,
         "CREATE INDEX IF NOT EXISTS idx_messages_session ON messages(session_id, sequence)",
+    ],
+    2: [
+        """
+        CREATE TABLE IF NOT EXISTS memories (
+            id               TEXT PRIMARY KEY,
+            kind             TEXT NOT NULL CHECK (
+                kind IN ('episode', 'fact', 'reflection', 'open_loop')),
+            content          TEXT NOT NULL,
+            subject          TEXT,
+            confidence       TEXT NOT NULL CHECK (
+                confidence IN ('explicit', 'observed', 'inferred', 'uncertain')),
+            status           TEXT NOT NULL CHECK (
+                status IN ('active', 'superseded', 'disputed', 'archived')),
+            recorded_at      TEXT NOT NULL,
+            valid_from       TEXT,
+            valid_until      TEXT,
+            importance       INTEGER NOT NULL DEFAULT 3,
+            last_recalled_at TEXT
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS memory_sources (
+            memory_id      TEXT NOT NULL REFERENCES memories(id),
+            message_id     TEXT NOT NULL REFERENCES messages(id),
+            role_at_source TEXT NOT NULL,
+            evidence_note  TEXT,
+            PRIMARY KEY (memory_id, message_id)
+        )
+        """,
+        "CREATE INDEX IF NOT EXISTS idx_memories_kind ON memories(kind, status)",
+        "CREATE INDEX IF NOT EXISTS idx_memory_sources_message "
+        "ON memory_sources(message_id)",
     ],
 }
 
@@ -110,6 +142,69 @@ class Store:
             (session_id,),
         ).fetchall()
         return [MessageRecord(**dict(row)) for row in rows]
+
+    def get_message(self, message_id: str) -> MessageRecord | None:
+        row = self._conn.execute(
+            "SELECT id, session_id, role, content, created_at, sequence "
+            "FROM messages WHERE id = ?",
+            (message_id,),
+        ).fetchone()
+        return MessageRecord(**dict(row)) if row else None
+
+    # -- derived memories --------------------------------------------------
+
+    _MEMORY_COLUMNS = (
+        "id, kind, content, subject, confidence, status, recorded_at, "
+        "valid_from, valid_until, importance, last_recalled_at"
+    )
+
+    def insert_memory(self, record: MemoryRecord, sources: list[MemorySource]) -> None:
+        """Append one derived memory and its provenance atomically."""
+        with self._conn:
+            self._conn.execute(
+                "INSERT INTO memories "
+                "(id, kind, content, subject, confidence, status, recorded_at, "
+                "valid_from, valid_until, importance, last_recalled_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    record.id,
+                    record.kind,
+                    record.content,
+                    record.subject,
+                    record.confidence,
+                    record.status,
+                    record.recorded_at,
+                    record.valid_from,
+                    record.valid_until,
+                    record.importance,
+                    record.last_recalled_at,
+                ),
+            )
+            self._conn.executemany(
+                "INSERT INTO memory_sources "
+                "(memory_id, message_id, role_at_source, evidence_note) "
+                "VALUES (?, ?, ?, ?)",
+                [
+                    (record.id, s.message_id, s.role_at_source, s.evidence_note)
+                    for s in sources
+                ],
+            )
+
+    def get_memory(self, memory_id: str) -> MemoryRecord | None:
+        row = self._conn.execute(
+            f"SELECT {self._MEMORY_COLUMNS} FROM memories WHERE id = ?",
+            (memory_id,),
+        ).fetchone()
+        return MemoryRecord(**dict(row)) if row else None
+
+    def get_memory_sources(self, memory_id: str) -> list[MemorySource]:
+        rows = self._conn.execute(
+            "SELECT message_id, role_at_source, evidence_note "
+            "FROM memory_sources WHERE memory_id = ? "
+            "ORDER BY rowid",
+            (memory_id,),
+        ).fetchall()
+        return [MemorySource(**dict(row)) for row in rows]
 
     # -- maintenance -------------------------------------------------------
 
