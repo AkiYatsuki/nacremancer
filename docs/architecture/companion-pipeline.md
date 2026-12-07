@@ -24,14 +24,14 @@ N+1, playback for turn N, and notice for turn N may all overlap.
 
 ## Threads and ownership
 
-| Thread | Started per | Owns | Notes |
-| --- | --- | --- | --- |
-| main | process | `input()`, `respond()`, `add_user`/`add_assistant`/`trim` | the only writer of the message window |
-| `produce` | turn | LLM stream → guarded sentences on `text_q` | sets/clears `_chat_idle`; always ends with `text_q.put(None)` |
-| `synthesize` | turn | kev `analyze` + TTS → this turn's `audio_q` | serialized across turns by `_tts_lock` (one FishAudio client) |
-| `PlaybackWorker` | process | the single `ffplay` | plays registered turns FIFO, one player per turn |
-| `notice` worker | process | runs `notice()` jobs FIFO | snapshots dialogue on main; reads live scene/relationship on run |
-| notice lanes | job | `ThreadPoolExecutor(max_workers=NOTICE_MAX_WORKERS)` | default 1 (see model caveat) |
+| Thread           | Started per | Owns                                                      | Notes                                                            |
+| ---------------- | ----------- | --------------------------------------------------------- | ---------------------------------------------------------------- |
+| main             | process     | `input()`, `respond()`, `add_user`/`add_assistant`/`trim` | the only writer of the message window                            |
+| `produce`        | turn        | LLM stream → guarded sentences on `text_q`                | sets/clears `_chat_idle`; always ends with `text_q.put(None)`    |
+| `synthesize`     | turn        | kev `analyze` + TTS → this turn's `audio_q`               | serialized across turns by `_tts_lock` (one FishAudio client)    |
+| `PlaybackWorker` | process     | the single `ffplay`                                       | plays registered turns FIFO, one player per turn                 |
+| `notice` worker  | process     | runs `notice()` jobs FIFO                                 | snapshots dialogue on main; reads live scene/relationship on run |
+| notice lanes     | job         | `ThreadPoolExecutor(max_workers=NOTICE_MAX_WORKERS)`      | default 1 (see model caveat)                                     |
 
 State safety:
 
@@ -56,6 +56,10 @@ The server has `OLLAMA_NUM_PARALLEL=2`.
 
 - Ollama serves concurrent requests: 4 simultaneous short chats all returned in
   0.15–0.61s.
+- Chat and notice share one loaded model but issue **independent stateless
+  requests**: neither cancels the other, and with `NUM_PARALLEL=2` two are
+  resident at once. Overlap costs latency, not correctness — there is no shared
+  model state to corrupt and no "interrupt" of an in-flight notice call.
 - But long notice requests starve the reply. Reply first-token latency:
   **0.15s idle → ~2.4s with 1 notice request in flight → ~6.9s with 3**.
 - Parallel notice on the real prompts: 9.0s → 5.6s (~1.6x) — good throughput,
@@ -65,7 +69,7 @@ The server has `OLLAMA_NUM_PARALLEL=2`.
 
 **Decision.** Notice defaults to one model call at a time
 (`ANI_NOTICE_MAX_WORKERS=1`) and yields to the reply between lanes (`before_lane`
-waits on `_chat_idle`). So notice never *starts* a call while the reply is
+waits on `_chat_idle`). So notice never _starts_ a call while the reply is
 generating; worst case the reply waits for one in-flight notice request.
 
 ## Seams left open
@@ -81,7 +85,7 @@ generating; worst case the reply waits for one in-flight notice request.
 4. **Notice starvation under fast chat.** The yield gate means a rapid back-and-
    forth can starve notice until the user pauses. Exit drains unthrottled
    (`_notice_draining`) so the last turns still persist. Scene/memory therefore
-   *lag*, never corrupt.
+   _lag_, never corrupt.
 5. **Session continuity** writes the last scene + summary to memory topics; see
    `session/summary.py` and `session/opening.py`.
 
@@ -93,6 +97,6 @@ generating; worst case the reply waits for one in-flight notice request.
   the playback worker and every later turn goes silent.
 - `produce()` must always `text_q.put(None)` (in `finally`) or `synthesize` blocks
   forever.
-- Notice reads the *live* scene/relationship when it runs, but the dialogue from
+- Notice reads the _live_ scene/relationship when it runs, but the dialogue from
   a frozen snapshot — that is deliberate, so a later turn can't leak into an
   earlier notice while notices still see each other's writes.
