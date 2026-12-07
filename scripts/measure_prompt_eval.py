@@ -38,6 +38,7 @@ from brain.memory.models import (  # noqa: E402
     MemoryResult,
     MemorySource,
 )
+from config.models import LLM  # noqa: E402
 from session.history import append_user  # noqa: E402
 
 PERSONA = "You are Ani, a 22-year-old goth woman. " + (
@@ -160,7 +161,7 @@ def run(layout: str, model: str, turns: int, num_predict: int):
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--model", default="my-rocinante")
+    parser.add_argument("--model", default=LLM)
     parser.add_argument("--turns", type=int, default=5)
     parser.add_argument("--num-predict", type=int, default=16)
     parser.add_argument(

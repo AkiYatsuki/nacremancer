@@ -31,6 +31,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import ollama  # noqa: E402
 
+from config.models import LLM  # noqa: E402
 from session.opening import build_opening_seed, load_persona  # noqa: E402
 
 OPENING_TIME = datetime(2026, 1, 2, 23, 40)
@@ -59,7 +60,7 @@ def sample(client: ollama.Client, model: str, seed: str, temperature: float) -> 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--model", default="my-rocinante")
+    parser.add_argument("--model", default=LLM)
     parser.add_argument("--samples", type=int, default=6)
     parser.add_argument(
         "--temperature",

@@ -3,9 +3,9 @@ from time import perf_counter
 from ollama import SystemOneChoiceAnswer, systemone
 
 from brain.contracts import Feeling
+from config.models import SYSTEM_ONE_MODEL
 from timing import stamp
 
-MODEL = "kev:0.8b-mxfp8"
 EMOTIONS = {
     "none": "No clearly identifiable emotion. Use no emotion tag.",
     # Basic emotions
@@ -81,7 +81,7 @@ def analyze(scene, utterance: str) -> Feeling:
 
     t0 = perf_counter()
     response = systemone(
-        model=MODEL,
+        model=SYSTEM_ONE_MODEL,
         state={
             "scene": scene,
             "context": {},

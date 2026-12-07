@@ -43,6 +43,7 @@ from brain.relationship_extractor import (  # noqa: E402
     build_extraction_prompt,
     extract_json,
 )
+from config.models import LLM  # noqa: E402
 from relationship import Relationship, Subject  # noqa: E402
 
 # Realistic exchanges: each carries relational evidence that could move a
@@ -101,7 +102,7 @@ def _has_evidence(proposal: dict) -> bool:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--model", default="my-rocinante")
+    parser.add_argument("--model", default=LLM)
     parser.add_argument("--samples", type=int, default=5, help="samples per snippet")
     parser.add_argument(
         "--temperature",

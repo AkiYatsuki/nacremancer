@@ -28,7 +28,7 @@ import os
 
 import ollama
 
-from brain.language.llm import MODEL
+from config.models import LLM
 from relationship import Relationship
 from relationship.state import DIMENSION_RANGES
 
@@ -111,7 +111,7 @@ def extract_json(text: str) -> dict | None:
 def request_proposal(
     snippet: str,
     *,
-    model: str = MODEL,
+    model: str = LLM,
     temperature: float = DEFAULT_TEMPERATURE,
 ) -> dict | None:
     """Ask the model for a proposal and return the parsed object (or ``None``)."""
@@ -139,7 +139,7 @@ def update_relationship(
     target_id: str,
     owner_id: str,
     snippet: str,
-    model: str = MODEL,
+    model: str = LLM,
     temperature: float = DEFAULT_TEMPERATURE,
 ):
     """Extract a proposal from ``snippet`` and apply it, best-effort.

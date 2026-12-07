@@ -31,6 +31,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import ollama  # noqa: E402
 
+from config.models import LLM  # noqa: E402
 from relationship import Relationship, Subject  # noqa: E402
 from relationship.render import (  # noqa: E402
     inject_relationship_context,
@@ -232,7 +233,7 @@ def measure_model(rel: Relationship, model: str, turns: int, num_predict: int) -
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--model", default="my-rocinante")
+    parser.add_argument("--model", default=LLM)
     parser.add_argument("--turns", type=int, default=5)
     parser.add_argument("--num-predict", type=int, default=16)
     args = parser.parse_args()

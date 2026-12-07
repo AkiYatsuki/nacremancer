@@ -2,9 +2,8 @@ from time import perf_counter
 
 import ollama
 
+from config.models import LLM
 from timing import stamp
-
-MODEL = "my-rocinante"
 
 
 def stream_tokens(messages):
@@ -12,7 +11,7 @@ def stream_tokens(messages):
     final = None
     t0 = perf_counter()
     for part in ollama.chat(
-        model=MODEL,
+        model=LLM,
         messages=messages,
         stream=True,
         options={

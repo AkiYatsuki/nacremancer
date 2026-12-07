@@ -10,7 +10,7 @@ rename it: feel.py. voice/ only need to implement adding tags and sending fish a
 
 # Language
 
-LLM, ollama run my-rocinante
+LLM, ollama my-rocinante
 
 > [!warning] 
 > But will it interfer with ollama's process of kev? 
