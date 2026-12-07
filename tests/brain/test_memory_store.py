@@ -1,94 +1,120 @@
-"""Phase 0 archive acceptance: restart-safe, byte-for-byte round-trip.
-
-Red first: ``brain.memory`` is not implemented yet, so importing this module
-must fail. Green when the SQLite archive persists exact content across a
-reopen and survives trimming the in-memory prompt history.
-"""
-
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
 
 from brain.memory import Memory
-from brain.memory.models import MemoryCandidate
-from session.session import Session
-
-TRICKY = 'line1\nline2\t\ttabs  unicode: 你好 🎧 null-safe "quotes" \\back'
 
 
-class TestArchiveRoundTrip(unittest.TestCase):
+class MemoryTestCase(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
-        self.db = Path(self._tmp.name) / "ani_memory.sqlite3"
+        self.path = Path(self._tmp.name) / "memory.sqlite3"
+        self.memory = Memory(self.path)
 
     def tearDown(self) -> None:
+        self.memory.close()
         self._tmp.cleanup()
 
-    def test_survives_restart_byte_for_byte(self):
-        with Memory(self.db) as m:
-            m.record_message("s1", "user", TRICKY)
-            m.record_message("s1", "assistant", "reply ✓")
 
-        # Simulate a restart: fresh Memory on the same file.
-        with Memory(self.db) as m:
-            msgs = m.get_messages("s1")
+class TestRemember(MemoryTestCase):
+    def test_round_trip_keeps_fields(self):
+        memory_id = self.memory.remember(
+            "We fixed the TTS cut-off by disabling auto-flush.",
+            topic="voice",
+            keywords=["TTS", "cut-off"],
+            with_whom="subj_user",
+            happened_at="2026-12-07T10:00:00+00:00",
+        )
 
-        self.assertEqual([r.role for r in msgs], ["user", "assistant"])
-        self.assertEqual([r.sequence for r in msgs], [1, 2])
-        self.assertEqual(msgs[0].content.encode(), TRICKY.encode())
+        entry = self.memory.recall("TTS")[0]
 
-    def test_sessions_isolated_and_ordered(self):
-        with Memory(self.db) as m:
-            m.record_message("a", "user", "u1")
-            m.record_message("b", "user", "b1")
-            m.record_message("a", "assistant", "a2")
-            seqs = [(r.sequence, r.content) for r in m.get_messages("a")]
-        self.assertEqual(seqs, [(1, "u1"), (2, "a2")])
+        self.assertEqual(entry.id, memory_id)
+        self.assertEqual(entry.topic, "voice")
+        self.assertEqual(entry.keywords, ("TTS", "cut-off"))
+        self.assertEqual(entry.with_whom, "subj_user")
+        self.assertEqual(entry.happened_at, "2026-12-07T10:00:00+00:00")
+        self.assertIn("auto-flush", entry.content)
 
-    def test_invalid_role_rejected(self):
-        with Memory(self.db) as m:
-            with self.assertRaises(ValueError):
-                m.record_message("s", "critic", "nope")
+    def test_keywords_are_cleaned_and_deduped(self):
+        self.memory.remember("A note", keywords=["TTS", " TTS ", "", "voice"])
+        entry = self.memory.recall("note")[0]
+        self.assertEqual(entry.keywords, ("TTS", "voice"))
 
-    def test_trimming_prompt_never_deletes_archive(self):
-        with Memory(self.db) as m:
-            s = Session("seed")
-            for i in range(40):
-                s.messages.append({"role": "user", "content": f"u{i}"})
-                m.record_message("s", "user", f"u{i}")
-                s.messages.append({"role": "assistant", "content": f"a{i}"})
-                m.record_message("s", "assistant", f"a{i}")
-                s.trim()
-            self.assertLess(len(s.messages), 80)
+    def test_string_keywords_are_split(self):
+        self.memory.remember("A note", keywords="TTS voice")
+        entry = self.memory.recall("note")[0]
+        self.assertEqual(entry.keywords, ("TTS", "voice"))
 
-        with Memory(self.db) as m:
-            self.assertEqual(len(m.get_messages("s")), 80)
+    def test_empty_content_is_rejected(self):
+        with self.assertRaises(ValueError):
+            self.memory.remember("   ")
 
-    def test_memory_sources_carry_session_id(self):
-        with Memory(self.db) as m:
-            msg = m.record_message("session-7", "user", "hello")
-            memory_id = m.remember(
-                MemoryCandidate(
-                    kind="episode",
-                    content="A greeting.",
-                    source_message_ids=[msg],
+    def test_timestamps_default_to_now(self):
+        self.memory.remember("A note")
+        entry = self.memory.recall("note")[0]
+        self.assertTrue(entry.happened_at)
+        self.assertTrue(entry.recorded_at)
+
+
+class TestPersistence(unittest.TestCase):
+    def test_entries_survive_reopen(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "memory.sqlite3"
+            with Memory(path) as memory:
+                memory_id = memory.remember(
+                    "Rocinante is the chat model.", topic="models"
                 )
-            )
-            source = m.get_memory_sources(memory_id)[0]
+            with Memory(path) as memory:
+                entries = memory.recall("Rocinante")
+                self.assertEqual([entry.id for entry in entries], [memory_id])
 
-        self.assertEqual(source.message_id, msg)
-        self.assertEqual(source.session_id, "session-7")
 
-    def test_backup_and_export(self):
-        with Memory(self.db) as m:
-            m.record_message("s", "user", "hello")
-            dump = m.export()
-            backup = Path(self._tmp.name) / "backup.sqlite3"
-            m.backup(backup)
+class TestRecentByPerson(MemoryTestCase):
+    def test_empty_query_returns_recent_for_person(self):
+        self.memory.remember(
+            "Talked about music.",
+            with_whom="subj_user",
+            happened_at="2026-12-07T10:00:00+00:00",
+        )
+        self.memory.remember(
+            "Talked about code.",
+            with_whom="subj_other",
+            happened_at="2026-12-07T11:00:00+00:00",
+        )
+        self.memory.remember(
+            "Talked about dinner.",
+            with_whom="subj_user",
+            happened_at="2026-12-07T12:00:00+00:00",
+        )
 
-        self.assertEqual(dump["messages"][0]["content"], "hello")
-        with Memory(backup) as m2:
-            self.assertEqual(m2.get_messages("s")[0].content, "hello")
+        entries = self.memory.recall(with_whom="subj_user", limit=5)
+
+        self.assertEqual(
+            [entry.content for entry in entries],
+            ["Talked about dinner.", "Talked about music."],
+        )
+
+    def test_empty_query_without_person_abstains(self):
+        self.memory.remember("Talked about music.", with_whom="subj_user")
+        self.assertEqual(self.memory.recall(), [])
+
+
+class TestMigration(unittest.TestCase):
+    def test_opens_alongside_legacy_tables(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "legacy.sqlite3"
+            conn = sqlite3.connect(path)
+            conn.execute("CREATE TABLE memories (id TEXT PRIMARY KEY, content TEXT)")
+            conn.execute("CREATE VIRTUAL TABLE memory_fts USING fts5(content, subject)")
+            conn.execute("PRAGMA user_version = 6")
+            conn.commit()
+            conn.close()
+
+            with Memory(path) as memory:
+                memory.remember("A new lightweight note.")
+                entries = memory.recall("lightweight")
+                self.assertEqual(len(entries), 1)
 
 
 if __name__ == "__main__":

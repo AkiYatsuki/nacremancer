@@ -1,94 +1,67 @@
-"""Ticket #3: FTS5 recall over derived memories (MEMORY.md §6.1).
-
-Keyword-only: no embeddings, but every result carries source metadata so a
-named event from an earlier session can be traced back to its messages.
-"""
-
 import tempfile
 import unittest
 from pathlib import Path
 
 from brain.memory import Memory
-from brain.memory.models import MemoryCandidate
 
 
-class TestFtsRecall(unittest.TestCase):
+class MemoryTestCase(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
-        self.mem = Memory(Path(self._tmp.name) / "ani_memory.sqlite3")
+        self.memory = Memory(Path(self._tmp.name) / "memory.sqlite3")
 
     def tearDown(self) -> None:
-        self.mem.close()
+        self.memory.close()
         self._tmp.cleanup()
 
-    def _episode(self, session: str, text: str, content: str) -> str:
-        message_id = self.mem.record_message(session, "user", text)
-        return self.mem.remember(
-            MemoryCandidate(
-                kind="episode",
-                content=content,
-                source_message_ids=[message_id],
-            )
+
+class TestKeywordRecall(MemoryTestCase):
+    def test_content_is_searchable(self):
+        memory_id = self.memory.remember("Ani edits code in Neovim every evening.")
+        self.memory.remember("We talked about dinner.")
+
+        entries = self.memory.recall("Neovim editor")
+
+        self.assertEqual([entry.id for entry in entries], [memory_id])
+
+    def test_topic_and_keywords_are_searchable(self):
+        memory_id = self.memory.remember(
+            "A long debugging session.", topic="voice", keywords=["TTS"]
         )
+        entries = self.memory.recall("TTS")
+        self.assertEqual([entry.id for entry in entries], [memory_id])
 
-    def test_recall_returns_ranked_memories_with_sources(self) -> None:
-        target = self._episode(
-            "s1",
-            "we traced the long prefill delay to cache eviction",
-            "We traced a recurring long prefill delay to cache eviction.",
-        )
-        self._episode(
-            "s1",
-            "the goth persona likes late night talks",
-            "Ani and the user talk late at night.",
-        )
+    def test_queries_with_no_content_terms_abstain(self):
+        self.memory.remember("Anything at all.")
+        self.assertEqual(self.memory.recall("the and of"), [])
 
-        results = self.mem.recall("prefill delay cache", limit=5)
+    def test_limit_is_respected(self):
+        for index in range(5):
+            self.memory.remember(f"Our project note number {index}.")
+        self.assertEqual(len(self.memory.recall("project", limit=2)), 2)
 
-        self.assertTrue(results)
-        self.assertEqual(results[0].memory.id, target)
-        self.assertEqual(results[0].memory.kind, "episode")
-        self.assertTrue(results[0].sources)
-        self.assertEqual(results[0].sources[0].role_at_source, "user")
+    def test_unrelated_memories_are_gated_out(self):
+        self.memory.remember("We fixed the audio pipeline.")
+        self.memory.remember("The cat slept on the keyboard.")
 
-    def test_index_is_populated_on_write(self) -> None:
-        message_id = self.mem.record_message("s2", "user", "the project is Rocinante")
-        memory_id = self.mem.remember(
-            MemoryCandidate(
-                kind="episode",
-                content="The project name is Rocinante.",
-                source_message_ids=[message_id],
-            )
-        )
-        self.assertEqual(
-            [r.memory.id for r in self.mem.recall("Rocinante")], [memory_id]
-        )
+        self.assertEqual(self.memory.recall("zebra quantum telescope"), [])
 
-    def test_index_is_rebuildable(self) -> None:
-        memory_id = self._episode(
-            "s3", "named event: the forge", "The forge was named."
-        )
 
-        self.mem.rebuild_index()
+class TestCjkFallback(MemoryTestCase):
+    def test_chinese_content_is_searchable(self):
+        memory_id = self.memory.remember("我们一起修好了语音断流的问题。")
+        entries = self.memory.recall("语音断流")
+        self.assertEqual([entry.id for entry in entries], [memory_id])
 
-        self.assertEqual([r.memory.id for r in self.mem.recall("forge")], [memory_id])
 
-    def test_unknown_query_returns_nothing(self) -> None:
-        self._episode("s4", "something", "Something durable happened.")
-        self.assertEqual(self.mem.recall("nonexistentterm"), [])
+class TestPersonScopedRecall(MemoryTestCase):
+    def test_person_filter_applies_to_keyword_search(self):
+        mine = self.memory.remember("We discussed music.", with_whom="subj_user")
+        self.memory.remember("We discussed music.", with_whom="subj_other")
 
-    def test_cjk_substring_fallback(self) -> None:
-        message_id = self.mem.record_message("s5", "user", "我们给项目起名罗西南特")
-        memory_id = self.mem.remember(
-            MemoryCandidate(
-                kind="episode",
-                content="我们给项目起名罗西南特。",
-                source_message_ids=[message_id],
-            )
-        )
+        entries = self.memory.recall("music", with_whom="subj_user")
 
-        # FTS5 does not split CJK runs; the substring fallback must still find it.
-        self.assertIn(memory_id, [r.memory.id for r in self.mem.recall("罗西南特")])
+        self.assertEqual([entry.id for entry in entries], [mine])
 
 
 if __name__ == "__main__":

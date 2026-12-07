@@ -3,7 +3,6 @@ import queue
 import re
 import threading
 import time
-import uuid
 from datetime import datetime
 
 import ollama
@@ -13,7 +12,7 @@ from brain.language.language import stream_sentences
 from brain.language.llm import MODEL as CHAT_MODEL
 from brain.language.llm import stream_tokens
 from brain.language.output_guard import classify, sanitize
-from brain.memory import Memory, WorkingState
+from brain.memory import Memory
 from brain.memory.context import inject_recall
 from brain.relationship_extractor import conversation_snippet, update_relationship
 from brain.system_one.feel import analyze
@@ -62,14 +61,13 @@ session = Session(
     scene_description=SCENE,
 )
 
-# Memory is best-effort: chat keeps working if the archive is unavailable.
+# Memory is best-effort: chat keeps working if the store is unavailable.
+# Writes are driven by the companion cycle; chat only reads on each turn.
 try:
     memory = Memory()
-    memory_session_id = f"session-{uuid.uuid4().hex[:12]}"
 except Exception:  # memory is best-effort
-    logger.debug("memory unavailable; continuing without archive", exc_info=True)
+    logger.debug("memory unavailable; continuing without recall", exc_info=True)
     memory = None
-    memory_session_id = None
 
 # Relationship is best-effort too: chat keeps working if the domain store is
 # unavailable. Subjects are created at startup, but the durable record is only
@@ -97,33 +95,12 @@ if relationship is not None:
         logger.debug("relationship subject setup failed", exc_info=True)
 
 
-def _record(role: str, content: str) -> None:
-    if memory is None or memory_session_id is None or not content.strip():
-        return
-    try:
-        memory.record_message(memory_session_id, role, content)
-    except Exception:  # archive is best-effort
-        logger.debug("failed to record %s message", role, exc_info=True)
-
-
 def _prompt_with_recall(messages: list[dict], query: str) -> list[dict]:
-    """Archive the user turn, then inject session state + relevant episodes."""
-    if memory is None or memory_session_id is None:
+    """Inject memories relevant to the current user turn."""
+    if memory is None:
         return messages
-    _record("user", query)
     try:
-        memory.update_session_state(
-            memory_session_id,
-            WorkingState(
-                topic=query[:120],
-                recent_context=messages[-1]["content"][:240] if messages else None,
-            ),
-        )
-        return inject_recall(
-            messages,
-            memory.recall(query),
-            session_state=memory.get_session_state(memory_session_id),
-        )
+        return inject_recall(messages, memory.recall(query))
     except Exception:  # recall is best-effort
         logger.debug("recall injection failed", exc_info=True)
         return messages
@@ -322,7 +299,6 @@ try:
     print("Ani:", flush=True)
     reply = speak(_with_relationship_context(session.messages), session.scene())
     session.add_assistant(reply)
-    _record("assistant", reply)
 
     while True:
         try:
@@ -350,7 +326,6 @@ try:
         )
         answer = speak(prompt, session.scene())
         session.add_assistant(answer)
-        _record("assistant", answer)
 
         # Separate from the dialogue: session.messages[1:] drops the persona
         # seed, so only real user/assistant turns reach the extractor.
@@ -359,12 +334,8 @@ try:
 except KeyboardInterrupt:
     pass
 finally:
-    # Session boundary: extract durable episodes (and a reflection) once.
-    if memory is not None and memory_session_id is not None:
-        try:
-            memory.extract_session(memory_session_id)
-        except Exception:  # extraction is best-effort
-            logger.debug("session extraction failed", exc_info=True)
+    # Memory writes are driven by the companion cycle (see
+    # brain/system_one/notice.py), not by replaying the whole session here.
     # One dormancy/wake review at the session boundary (§8.2); never per message.
     if relationship is not None:
         try:
