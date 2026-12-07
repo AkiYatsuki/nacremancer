@@ -1,0 +1,98 @@
+# Companion pipeline: reply · playback · notice
+
+How one turn flows through the runtime, who owns each thread, the measurements
+that shaped it, and the seams left open for later work. Read this before changing
+`chat.py`, `voice/playback.py`, or `brain/system_one/notice.py`.
+
+## The turn invariant
+
+A turn **generates first, persists second, then fans out** — the next `You:`
+appears the moment the LLM stream ends, not when the audio finishes.
+
+```
+input("You:")                       main thread
+  respond()                          trim · add_user · build prompt
+    speak()  ── returns at ──▶ LLM stream end (produce() done)
+    add_assistant(reply)
+  _update_states()                  snapshot dialogue → enqueue _NoticeJob
+  loop back to input()              ▸ audio + notice run in the background
+```
+
+The reordering that matters: `add_assistant()` now happens **before** playback
+ends, so the next turn's prompt already carries the reply. Generation for turn
+N+1, playback for turn N, and notice for turn N may all overlap.
+
+## Threads and ownership
+
+| Thread | Started per | Owns | Notes |
+| --- | --- | --- | --- |
+| main | process | `input()`, `respond()`, `add_user`/`add_assistant`/`trim` | the only writer of the message window |
+| `produce` | turn | LLM stream → guarded sentences on `text_q` | sets/clears `_chat_idle`; always ends with `text_q.put(None)` |
+| `synthesize` | turn | kev `analyze` + TTS → this turn's `audio_q` | serialized across turns by `_tts_lock` (one FishAudio client) |
+| `PlaybackWorker` | process | the single `ffplay` | plays registered turns FIFO, one player per turn |
+| `notice` worker | process | runs `notice()` jobs FIFO | snapshots dialogue on main; reads live scene/relationship on run |
+| notice lanes | job | `ThreadPoolExecutor(max_workers=NOTICE_MAX_WORKERS)` | default 1 (see model caveat) |
+
+State safety:
+
+- `Session` guards scene read/write and mutations with one `RLock`. `messages`
+  is main-thread only (the worker never reads history — it gets a frozen copy).
+- Memory/Relationship stores open with `check_same_thread=False` + `busy_timeout`;
+  `sqlite3.threadsafety == 3` (serialized) makes the shared connection safe.
+
+## Module map
+
+- `chat.py` — loop, `speak`, `respond`, `_notice_worker`, `_chat_idle` gate.
+- `voice/playback.py` — `PlaybackWorker` (single player, ordered turns, lazy open).
+- `brain/system_one/notice.py` — `Context.from_turns`, `notice(max_workers, before_lane)`.
+- `session/session.py` — the `RLock`.
+- `brain/memory/store.py`, `relationship/store.py` — cross-thread connection.
+
+## Measured facts (2026-12-08, `my-rocinante`)
+
+The reply and notice's memory/session/relationship all hit **one** model
+(`my-rocinante`); only the memory score gate and `analyze` use `kev:0.8b-mxfp8`.
+The server has `OLLAMA_NUM_PARALLEL=2`.
+
+- Ollama serves concurrent requests: 4 simultaneous short chats all returned in
+  0.15–0.61s.
+- But long notice requests starve the reply. Reply first-token latency:
+  **0.15s idle → ~2.4s with 1 notice request in flight → ~6.9s with 3**.
+- Parallel notice on the real prompts: 9.0s → 5.6s (~1.6x) — good throughput,
+  but it is what saturated the model above.
+- Memory self-gate (LLM abstain, no kev gate): precision 0.94 / recall 0.89.
+  The kev gate is 1.00 / 0.89. The gate earns its keep; keep it.
+
+**Decision.** Notice defaults to one model call at a time
+(`ANI_NOTICE_MAX_WORKERS=1`) and yields to the reply between lanes (`before_lane`
+waits on `_chat_idle`). So notice never *starts* a call while the reply is
+generating; worst case the reply waits for one in-flight notice request.
+
+## Seams left open
+
+1. **Barge-in / interrupt.** `PlaybackWorker` + the per-turn `audio_q` are the
+   seam: to interrupt, drop the current turn's queue and signal `synthesize` to
+   stop its TTS stream (close the ws). Not implemented; today audio queues.
+2. **Notice throughput.** To run notice lanes in parallel without starving the
+   reply, raise `OLLAMA_NUM_PARALLEL` (e.g. ≥4) and set
+   `ANI_NOTICE_MAX_WORKERS` to `N-1`, or give notice a smaller model.
+3. **Audio backlog.** Replies play strictly in turn order with no cap; rapid
+   turns buffer in memory. A cap belongs here if bursts matter.
+4. **Notice starvation under fast chat.** The yield gate means a rapid back-and-
+   forth can starve notice until the user pauses. Exit drains unthrottled
+   (`_notice_draining`) so the last turns still persist. Scene/memory therefore
+   *lag*, never corrupt.
+5. **Session continuity** writes the last scene + summary to memory topics; see
+   `session/summary.py` and `session/opening.py`.
+
+## Gotchas
+
+- Running notice model calls concurrently with the reply on the shared model
+  without reserving a slot is what caused the 0.15s→6.9s regression.
+- `Player.close()` must tolerate a dead `ffplay` (`BrokenPipeError`) or it kills
+  the playback worker and every later turn goes silent.
+- `produce()` must always `text_q.put(None)` (in `finally`) or `synthesize` blocks
+  forever.
+- Notice reads the *live* scene/relationship when it runs, but the dialogue from
+  a frozen snapshot — that is deliberate, so a later turn can't leak into an
+  earlier notice while notices still see each other's writes.

@@ -14,6 +14,10 @@ Five canonical triage roles with default strings (`needs-triage`, `needs-info`, 
 
 Single-context: root `GLOSSARY.md` + `docs/adr/`. See `docs/agents/domain.md`.
 
+### Architecture
+
+One turn's flow through reply, playback and notice — threads, ownership, measured model-contention facts, and the seams left for barge-in / notice tuning: `docs/architecture/companion-pipeline.md`.
+
 ### Test isolation（强制）
 
 测试与评测必须和 Ani 的真实数据彻底隔离，**绝不能读写 `data/`**（`data/memory/ani_memory.sqlite3`、`data/relationship/ani_relationship.sqlite3` 是用户真实状态）。
