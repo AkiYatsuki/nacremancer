@@ -160,7 +160,6 @@ def _recall_session(topic: str) -> str | None:
 
 previous_scene = _recall_session(SESSION_SCENE_TOPIC)
 previous_summary = _recall_session(SESSION_SUMMARY_TOPIC)
-logger.debug("continuity | scene=%r summary=%r", previous_scene, previous_summary)
 
 session = Session(
     seed=build_opening_seed(
@@ -563,7 +562,11 @@ def companion_loop() -> None:
 
 def _save_session_continuity() -> None:
     """Persist the last scene and a summary for the next session's opening."""
-    if memory is None or _turns() == 0:
+    if memory is None:
+        logger.info("continuity | skipped (memory unavailable)")
+        return
+    if _turns() == 0:
+        logger.info("continuity | skipped (no user turns)")
         return
 
     scene = (session.scene().description or "").strip()
@@ -575,6 +578,7 @@ def _save_session_continuity() -> None:
                 keywords=("scene",),
                 with_whom=USER_SUBJECT_ID,
             )
+            logger.info("continuity | saved scene | %s", scene)
         except Exception:  # continuity is best-effort
             logger.debug("last scene write failed", exc_info=True)
 
@@ -588,8 +592,11 @@ def _save_session_continuity() -> None:
                 keywords=("session", "summary"),
                 with_whom=USER_SUBJECT_ID,
             )
+            logger.info("continuity | saved summary | %s", summary)
         except Exception:  # continuity is best-effort
             logger.debug("session summary write failed", exc_info=True)
+    else:
+        logger.info("continuity | summary skipped (empty)")
 
 
 def main() -> None:
@@ -597,6 +604,15 @@ def main() -> None:
     if log_path is not None:
         # stderr, not stdout: the conversation stream stays clean.
         print(f"[debug] trace -> {log_path}", file=sys.stderr, flush=True)
+    # Continuity is loaded at import time (it shapes the seed), before logging
+    # exists; report it here so the trace shows whether the last session was
+    # actually injected.
+    logger.info(
+        "continuity | loaded scene=%s summary=%s",
+        "yes" if previous_scene else "no",
+        "yes" if previous_summary else "no",
+    )
+    logger.debug("continuity | scene=%r summary=%r", previous_scene, previous_summary)
     logger.info(
         "session start | scene=%r who=%s",
         session.scene().description,
