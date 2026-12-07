@@ -37,6 +37,47 @@ class _FakeChat:
         return _Response(self.content)
 
 
+class ContextRenderTest(unittest.TestCase):
+    def test_history_wins_over_latest_exchange(self):
+        context = Context(
+            scene="s",
+            dialogue={"User": "latest"},
+            history=[
+                {"role": "user", "content": "older"},
+                {"role": "assistant", "content": "reply"},
+                {"role": "user", "content": "latest"},
+            ],
+        )
+
+        self.assertEqual(
+            context.render_dialogue(), "User: older\nAni: reply\nUser: latest"
+        )
+
+    def test_state_carries_previous(self):
+        context = Context(
+            scene="s",
+            dialogue={"User": "hi"},
+            previous={"relationship": "still strangers"},
+        )
+
+        self.assertEqual(
+            context.state()["context"], {"relationship": "still strangers"}
+        )
+
+    def test_scene_prompt_includes_previous_relationship(self):
+        prompt = build_scene_prompt(
+            Context(
+                scene="A cafe",
+                dialogue={"User": "hi"},
+                previous={"scene": "A cafe", "relationship": "still strangers"},
+            )
+        )
+
+        self.assertIn("Relationship: still strangers", prompt)
+        # The scene line is not duplicated when it matches ``scene``.
+        self.assertEqual(prompt.count("A cafe"), 1)
+
+
 class ParseSceneProposalTest(unittest.TestCase):
     def test_scene_is_normalized(self):
         self.assertEqual(

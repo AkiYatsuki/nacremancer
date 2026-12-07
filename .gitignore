@@ -10,3 +10,6 @@ __pycache__/
 
 data/memory
 data/relationship
+
+# runtime debug traces (ANI_DEBUG=1)
+logs/

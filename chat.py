@@ -2,6 +2,7 @@ import logging
 import os
 import queue
 import re
+import sys
 import threading
 import time
 from datetime import datetime
@@ -18,9 +19,10 @@ from brain.language.output_guard import (
 )
 from brain.memory import Memory
 from brain.memory.context import inject_recall
-from brain.relationship_extractor import conversation_snippet, update_relationship
 from brain.system_one.feel import analyze
+from brain.system_one.notice import Context, notice
 from config.models import LLM as CHAT_MODEL
+from debug_log import configure as configure_debug
 from relationship import Relationship
 from relationship.render import (
     ensure_identity,
@@ -32,15 +34,16 @@ from relationship.render import (
 from session.opening import build_opening_seed, load_persona
 from session.scene import SceneContext
 from session.session import Session
-from timing import ENABLED as TIMING
 from timing import stamp as _stamp
 from voice.api.stream import REFERENCE_ID, TTS_MODEL, Player
 from voice.fish_audio.stream import stream_with_retry
 from voice.fish_audio.tag_formatting import tag_formatting
 
 # 时间线输出由 timing.py 统一控制：默认静默，export ANI_TIMING=1 打开。
+# 结构化 trace 由 debug_log.py 控制：export ANI_DEBUG=1，写 logs/ 而非 stdout。
 
-logger = logging.getLogger(__name__)
+# Fixed name so a direct ``python chat.py`` run logs as "chat", not "__main__".
+logger = logging.getLogger("chat")
 
 # A TTS session can end while text is still queued (the SDK's auto-flush path
 # may finish a session after the first sentence, or the ws can drop after
@@ -137,20 +140,24 @@ def _with_relationship_context(messages: list[dict]) -> list[dict]:
         return messages
 
 
-def _extract_relationship(messages: list[dict]) -> None:
-    """Best-effort: ask the model for a proposal and commit it.
+def _turns() -> int:
+    """Completed user turns, read safely from the scene snapshot."""
+    return int((session.scene().context or {}).get("turns", 0))
 
-    Runs as a separate call after the spoken reply — it never mixes into the
-    dialogue. Diagnostic output is gated by ANI_RELATIONSHIP_LOG=1.
-    """
-    if relationship is None:
-        return
-    update_relationship(
-        relationship,
-        target_id=USER_SUBJECT_ID,
-        owner_id=OWNER_SUBJECT_ID,
-        snippet=conversation_snippet(messages),
-    )
+
+def _notice_context() -> Context:
+    """Notice inputs for this turn, plus the previous state it compares against."""
+    previous: dict[str, str] = {"scene": session.scene().description}
+    if relationship is not None:
+        try:
+            previous["relationship"] = relationship_context(
+                relationship,
+                target_id=USER_SUBJECT_ID,
+                owner_id=OWNER_SUBJECT_ID,
+            )
+        except Exception:  # context render is best-effort
+            logger.debug("relationship context unavailable for notice", exc_info=True)
+    return Context.from_session(session, previous=previous)
 
 
 client = FishAudio()
@@ -190,6 +197,7 @@ def speak(msgs, scene: SceneContext) -> str:
             for sentence in stream_sentences(
                 iter_without_context_blocks(stream_tokens(msgs))
             ):
+                logger.debug("sentence | %r", sentence)
                 # 1. Rocinante 生成出第一句完整句子
                 if first_sentence:
                     stamp("first_sentence_ready")
@@ -201,11 +209,7 @@ def speak(msgs, scene: SceneContext) -> str:
                 # TTS。原始片段用 repr 记录，便于事后排查模型退化。
                 decision = classify(sentence, said)
                 if decision == "reject":
-                    if TIMING:
-                        print(
-                            f"[guard] rejected degenerate output: {sentence!r}",
-                            flush=True,
-                        )
+                    logger.debug("guard | rejected degenerate output: %r", sentence)
                     continue
 
                 if decision == "silent":
@@ -217,11 +221,11 @@ def speak(msgs, scene: SceneContext) -> str:
                 # 都记录，便于排查。
                 clean_sentence = sanitize(sentence)
                 clean_said = sanitize(said)
-                if TIMING and (clean_sentence != sentence or clean_said != said):
-                    print(
-                        "[guard] sanitized: "
-                        f"original={sentence!r} kept={clean_sentence!r}",
-                        flush=True,
+                if clean_sentence != sentence or clean_said != said:
+                    logger.debug(
+                        "guard | sanitized original=%r kept=%r",
+                        sentence,
+                        clean_sentence,
                     )
 
                 texts.append(clean_sentence)
@@ -232,6 +236,12 @@ def speak(msgs, scene: SceneContext) -> str:
                 analyze_start = time.perf_counter()
 
                 feeling = analyze(scene=scene.description, utterance=clean_said)
+                logger.debug(
+                    "feel | emotions=%s delivery=%s | %s",
+                    feeling.emotions,
+                    feeling.delivery,
+                    clean_said,
+                )
 
                 # 3. Kev 完成第一次分析
                 if first_analyze:
@@ -265,6 +275,7 @@ def speak(msgs, scene: SceneContext) -> str:
                 yield text
 
         stamp("session_started")
+        logger.debug("tts | session started")
         chunks = 0
         first_audio = True
         resumes = 0
@@ -297,6 +308,7 @@ def speak(msgs, scene: SceneContext) -> str:
                         audio_q.put(audio)
                 except Exception as exc:
                     stamp(f"ws_closed: {type(exc).__name__}: {exc}")
+                    logger.debug("tts | ws closed: %s: %s", type(exc).__name__, exc)
                     # An error after audio was emitted is not retried by
                     # stream_with_retry; fall through so a resume can still
                     # deliver the remaining sentences.
@@ -310,18 +322,13 @@ def speak(msgs, scene: SceneContext) -> str:
                 if producer_done.is_set() and text_q.empty():
                     break
                 if resumes >= MAX_TTS_RESUMES:
-                    print(
-                        "[tts] resume limit reached; reply truncated",
-                        flush=True,
-                    )
+                    logger.warning("tts | resume limit reached; reply truncated")
                     break
                 resumes += 1
-                print(
-                    f"[tts] session ended early; resuming (#{resumes})",
-                    flush=True,
-                )
+                logger.info("tts | session ended early; resuming (#%d)", resumes)
         finally:
             stamp(f"session_finished (chunks={chunks})")
+            logger.debug("tts | session finished | chunks=%d", chunks)
             audio_q.put(None)
 
     producer = threading.Thread(target=produce, daemon=True)
@@ -350,64 +357,103 @@ def speak(msgs, scene: SceneContext) -> str:
         player.close()
         if dump_file is not None:
             dump_file.close()
-        if TIMING:
-            print(f"[tts] played {total_bytes} bytes", flush=True)
+        logger.debug("tts | played %d bytes", total_bytes)
 
     producer.join()
     synthesizer.join()
     return "".join(texts).strip()
 
 
-try:
-    print("Ani:", flush=True)
-    reply = speak(_with_relationship_context(session.messages), session.scene())
-    session.add_assistant(reply)
+def respond(user_input: str) -> None:
+    """Build the prompt for one turn, speak the reply, and persist it."""
+    logger.debug("turn %d | user=%r", _turns() + 1, user_input)
+    session.trim()
+    session.add_user(user_input)
 
+    # First real input is the meaningful direct interaction (§8.1).
+    if relationship is not None:
+        try:
+            ensure_record_after_interaction(
+                relationship,
+                owner_id=OWNER_SUBJECT_ID,
+                target_id=USER_SUBJECT_ID,
+            )
+        except Exception:  # record creation is best-effort
+            logger.debug("relationship record creation failed", exc_info=True)
+
+    print("Ani:", flush=True)
+    prompt = _with_relationship_context(
+        _prompt_with_recall(session.messages, user_input)
+    )
+    logger.debug("prompt | messages=%d", len(prompt))
+    reply = speak(prompt, session.scene())
+    session.add_assistant(reply)
+    logger.debug("reply | %s", reply)
+
+
+def _update_states() -> None:
+    """Let system one decide which states (memory/session/relationship) to write."""
+    logger.debug("notice | start")
+    try:
+        notice(
+            _notice_context(),
+            memory=memory,
+            session=session,
+            relationship=relationship,
+            target_id=USER_SUBJECT_ID,
+            owner_id=OWNER_SUBJECT_ID,
+        )
+    except Exception:  # notice is best-effort; never break the loop
+        logger.debug("notice stage failed", exc_info=True)
+    else:
+        logger.debug("notice | done | scene=%r", session.scene().description)
+
+
+def companion_loop() -> None:
+    """Reply to each user turn, then let notice update the states."""
     while True:
         try:
             user_input = input("You: ")
         except EOFError:
             break
+        respond(user_input)
+        _update_states()
 
-        session.trim()
-        session.add_user(user_input)
 
-        # First real user input is the meaningful direct interaction (§8.1).
+def main() -> None:
+    log_path = configure_debug()
+    if log_path is not None:
+        # stderr, not stdout: the conversation stream stays clean.
+        print(f"[debug] trace -> {log_path}", file=sys.stderr, flush=True)
+    logger.info("session start | scene=%r who=%s", SCENE, USER_SUBJECT_ID)
+
+    print("Ani:", flush=True)
+    session.add_assistant(
+        speak(_with_relationship_context(session.messages), session.scene())
+    )
+
+    try:
+        companion_loop()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        logger.info(
+            "session end | turns=%d scene=%r",
+            _turns(),
+            session.scene().description,
+        )
+        # One dormancy/wake review at the session boundary (§8.2); never per message.
         if relationship is not None:
             try:
-                ensure_record_after_interaction(
+                run_session_boundary(
                     relationship,
+                    [USER_SUBJECT_ID],
                     owner_id=OWNER_SUBJECT_ID,
-                    target_id=USER_SUBJECT_ID,
+                    interacted=True,
                 )
-            except Exception:  # record creation is best-effort
-                logger.debug("relationship record creation failed", exc_info=True)
+            except Exception:  # boundary review is best-effort
+                logger.debug("relationship session boundary failed", exc_info=True)
 
-        print("Ani:", flush=True)
-        prompt = _with_relationship_context(
-            _prompt_with_recall(session.messages, user_input)
-        )
-        answer = speak(prompt, session.scene())
-        session.add_assistant(answer)
 
-        # Separate from the dialogue: transcript[1:] drops the persona seed, so
-        # only real user/assistant turns reach the extractor. Use the full
-        # record, not the trimmed window, so trimming can't starve the extractor.
-        _extract_relationship(session.transcript[1:])
-
-except KeyboardInterrupt:
-    pass
-finally:
-    # Memory writes are driven by the companion cycle (see
-    # brain/system_one/notice.py), not by replaying the whole session here.
-    # One dormancy/wake review at the session boundary (§8.2); never per message.
-    if relationship is not None:
-        try:
-            run_session_boundary(
-                relationship,
-                [USER_SUBJECT_ID],
-                owner_id=OWNER_SUBJECT_ID,
-                interacted=True,
-            )
-        except Exception:  # boundary review is best-effort
-            logger.debug("relationship session boundary failed", exc_info=True)
+if __name__ == "__main__":
+    main()

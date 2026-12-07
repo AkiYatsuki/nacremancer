@@ -14,7 +14,12 @@ Run from the repo root::
 
     python scripts/eval_session_notice.py
     python scripts/eval_session_notice.py --runs 3 --sweep
-    python scripts/eval_session_notice.py --show-samples
+    python scripts/eval_session_notice.py --context rich --show-samples
+
+The ``--context`` flag selects what the gate sees: ``minimal`` (latest exchange
+only, the old behaviour) or ``rich`` (the last few rounds plus the previous
+scene/relationship render). Comparing the two shows whether multi-round
+context actually helps rather than assuming it does.
 
 The script is strictly diagnostic: it only scores, never writes to ``data/``.
 """
@@ -32,6 +37,7 @@ from ollama import SystemOneScoreAnswer, systemone  # noqa: E402
 
 from brain.system_one.notice import (  # noqa: E402
     SESSION_SCORE_THRESHOLD,
+    Context,
     SessionState,
     build_score_question,
 )
@@ -260,15 +266,108 @@ SAMPLES = [
             "Ani": "try dodging left.",
         },
     },
+    # -- multi-round: the latest line only resolves with earlier turns --------
+    # Run with ``--context rich`` to feed ``history`` + previous state; with
+    # ``--context minimal`` only the latest exchange is visible.
+    {
+        "id": "ctx_pronoun_leave",
+        "expected": True,
+        "category": "participant",
+        "history": [
+            {"role": "user", "content": "my friend Ken just showed up"},
+            {"role": "assistant", "content": "hi Ken!"},
+            {"role": "user", "content": "he's grabbing a beer"},
+            {"role": "assistant", "content": "cool."},
+        ],
+        "dialogue": {"User": "he just left", "Ani": "just us now."},
+    },
+    {
+        "id": "ctx_chess_turn",
+        "expected": False,
+        "category": "continuation",
+        "history": [
+            {"role": "user", "content": "want to play a round of chess?"},
+            {"role": "assistant", "content": "you're on."},
+            {"role": "user", "content": "I moved my knight"},
+            {"role": "assistant", "content": "bold."},
+        ],
+        "dialogue": {"User": "your turn", "Ani": "thinking..."},
+    },
+    {
+        "id": "ctx_cafe_smalltalk",
+        "expected": False,
+        "category": "continuation",
+        "history": [
+            {"role": "user", "content": "we're at the cafe now"},
+            {"role": "assistant", "content": "cozy?"},
+        ],
+        "dialogue": {"User": "this coffee is good", "Ani": "told you."},
+    },
+    {
+        "id": "ctx_study_continue",
+        "expected": False,
+        "category": "continuation",
+        "history": [
+            {"role": "user", "content": "switching to studying for my exam now"},
+            {"role": "assistant", "content": "good luck."},
+        ],
+        "dialogue": {"User": "this chapter is boring", "Ani": "push through."},
+    },
+    {
+        "id": "ctx_cook_starts",
+        "expected": True,
+        "category": "activity",
+        "history": [
+            {"role": "user", "content": "I'm home now"},
+            {"role": "assistant", "content": "welcome back."},
+        ],
+        "dialogue": {"User": "okay, let's cook dinner", "Ani": "let's."},
+    },
+    {
+        "id": "ctx_sister_arrives",
+        "expected": True,
+        "category": "participant",
+        "history": [
+            {"role": "user", "content": "my sister is visiting today"},
+            {"role": "assistant", "content": "fun!"},
+        ],
+        "dialogue": {"User": "she's here now", "Ani": "hi sis!"},
+    },
 ]
 
 
-def _score(dialogue: dict[str, str], model: str, *, runs: int) -> float:
+def _turns(dialogue: dict[str, str]) -> list[dict]:
+    """Convert a ``speaker -> text`` exchange into role/content turns."""
+    return [
+        {
+            "role": "user" if speaker.lower() == "user" else "assistant",
+            "content": text,
+        }
+        for speaker, text in dialogue.items()
+    ]
+
+
+def _build_context(sample: dict, mode: str) -> Context:
+    """Build ``minimal`` (latest exchange only) or ``rich`` (history + previous)."""
+    if mode == "minimal":
+        return Context(scene=SCENE, dialogue=sample["dialogue"])
+    history = list(sample.get("history", ())) + _turns(sample["dialogue"])
+    return Context(
+        scene=SCENE,
+        history=history,
+        previous={
+            "scene": SCENE,
+            "relationship": "Ani and the user are still getting to know each other.",
+        },
+    )
+
+
+def _score(context: Context, model: str, *, runs: int) -> float:
     scores: list[float] = []
     for _ in range(runs):
         response = systemone(
             model=model,
-            state={"scene": SCENE, "context": {}, "current_dialogue": dialogue},
+            state=context.state(),
             questions={
                 "session": build_score_question(
                     SessionState.name, SessionState.criteria
@@ -347,11 +446,18 @@ def main() -> None:
     parser.add_argument("--threshold", type=float, default=SESSION_SCORE_THRESHOLD)
     parser.add_argument("--sweep", action="store_true", help="sweep thresholds")
     parser.add_argument("--show-samples", action="store_true")
+    parser.add_argument(
+        "--context",
+        choices=["minimal", "rich"],
+        default="minimal",
+        help="minimal: latest exchange only; rich: multi-round history + previous state",
+    )
     args = parser.parse_args()
 
+    print(f"context={args.context}  runs={args.runs}")
     rows: list[dict] = []
     for sample in SAMPLES:
-        score = _score(sample["dialogue"], args.model, runs=args.runs)
+        score = _score(_build_context(sample, args.context), args.model, runs=args.runs)
         rows.append({**sample, "score": score})
 
     _report(rows, args.threshold, args.show_samples)

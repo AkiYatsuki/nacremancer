@@ -1,13 +1,15 @@
 import json
 import logging
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from ollama import SystemOneScoreAnswer, chat, systemone
 
 from brain.memory import Memory
+from brain.relationship_extractor import build_extraction_prompt, extract_json
 from config.models import LLM, SYSTEM_ONE_MODEL
+from relationship import Relationship
 from session.session import Session
 
 logger = logging.getLogger(__name__)
@@ -56,9 +58,78 @@ RELATIONSHIP_CRITERIA = (
 
 @dataclass(frozen=True)
 class Context:
+    """One turn's inputs for the notice stage.
+
+    ``history`` is the recent multi-round window (oldest first, ``role`` /
+    ``content``), so a short line can be read against the turns it depends on
+    ("he just left" only means something if someone was here). ``dialogue`` is
+    the latest exchange as ``speaker -> text`` and is the fallback when no
+    history is supplied. ``previous`` carries the last known state render
+    (scene, relationship) so a state can compare this turn against it.
+    """
+
     scene: str
-    dialogue: Mapping[str, str]
+    dialogue: Mapping[str, str] = field(default_factory=dict)
+    history: Sequence[Mapping[str, Any]] = ()
+    previous: Mapping[str, str] = field(default_factory=dict)
     with_whom: str | None = None
+
+    def render_dialogue(self) -> str:
+        """Dialogue text for prompts; history wins when present."""
+        if self.history:
+            return _render_turns(self.history)
+        return _render_dialogue(self.dialogue)
+
+    def latest_user_text(self) -> str:
+        """Newest user line, used as the recall query for memory."""
+        for turn in reversed(list(self.history)):
+            if turn.get("role") == "user":
+                text = str(turn.get("content", "")).strip()
+                if text:
+                    return text
+        return str(self.dialogue.get("User", "")).strip()
+
+    @classmethod
+    def from_session(
+        cls,
+        session: Session,
+        *,
+        rounds: int = 3,
+        previous: Mapping[str, str] | None = None,
+    ) -> "Context":
+        """Build a context from a session's scene and recent turns.
+
+        Uses :meth:`Session.context` rather than the prompt window so a trimmed
+        window never starves the states; ``dialogue`` is kept as the fallback
+        shape older prompts expect. ``previous`` is the last known state render
+        (scene, relationship) the states compare this turn against.
+        """
+        history = tuple(session.context(rounds=rounds))
+        dialogue: dict[str, str] = {}
+        for turn in history:
+            role = turn.get("role")
+            if role == "user":
+                dialogue["User"] = str(turn.get("content", "")).strip()
+            elif role == "assistant":
+                dialogue["Ani"] = str(turn.get("content", "")).strip()
+
+        scene = session.scene()
+        return cls(
+            scene=scene.description,
+            dialogue=dialogue,
+            history=history,
+            previous=dict(previous or {}),
+            with_whom=scene.who,
+        )
+
+    def state(self) -> dict[str, Any]:
+        """The ``systemone`` state payload, shared by the gate and the eval."""
+        dialogue = list(self.history) if self.history else dict(self.dialogue)
+        return {
+            "scene": self.scene,
+            "context": dict(self.previous),
+            "current_dialogue": dialogue,
+        }
 
 
 class State(Protocol):
@@ -92,6 +163,9 @@ def build_score_question(name: str, criteria: Sequence[str]) -> dict[str, Any]:
     }
 
 
+_SPEAKERS = {"user": "User", "assistant": "Ani"}
+
+
 def _render_dialogue(dialogue: Mapping[str, str]) -> str:
     lines: list[str] = []
     for speaker, text in dialogue.items():
@@ -101,9 +175,51 @@ def _render_dialogue(dialogue: Mapping[str, str]) -> str:
     return "\n".join(lines)
 
 
-def build_memory_prompt(context: Context) -> str:
-    """Build the persona-free prompt that asks for one memory entry."""
-    dialogue = _render_dialogue(context.dialogue) or "(empty)"
+def _render_turns(turns: Sequence[Mapping[str, Any]]) -> str:
+    """Render a multi-round window (oldest first) as speaker-labelled lines."""
+    lines: list[str] = []
+    for turn in turns:
+        text = str(turn.get("content", "")).strip()
+        if not text:
+            continue
+        role = str(turn.get("role", "")).strip().lower()
+        lines.append(f"{_SPEAKERS.get(role, role.title() or '?')}: {text}")
+    return "\n".join(lines)
+
+
+def _render_previous(
+    previous: Mapping[str, str], *, skip_scene: str | None = None
+) -> str:
+    """Render the last known state; skips a scene line identical to ``skip_scene``."""
+    lines: list[str] = []
+    for key, value in previous.items():
+        text = str(value).strip()
+        if not text:
+            continue
+        if key == "scene" and skip_scene is not None and text == skip_scene.strip():
+            continue
+        lines.append(f"{key.replace('_', ' ').title()}: {text}")
+    return "\n".join(lines)
+
+
+def build_memory_prompt(context: Context, *, known: Sequence[str] = ()) -> str:
+    """Build the persona-free prompt that asks for one memory entry.
+
+    ``known`` is the recall result for this turn. When the user repeats or
+    corrects something already stored, the model can answer ``known`` (skip) or
+    ``contradict`` (store the correction) instead of appending a duplicate.
+    """
+    dialogue = context.render_dialogue() or "(empty)"
+    known_block = ""
+    if known:
+        known_block = (
+            "Already remembered about the user (do NOT store these again):\n"
+            + "\n".join(f"- {text}" for text in known)
+            + "\n\n"
+            'If the user is only repeating one of these, set "decision": "known". '
+            'If the user corrects one of these, set "decision": "contradict" and '
+            "write the corrected sentence.\n\n"
+        )
     return (
         "You keep Ani's long-term memory about the user. Read only the user's lines.\n\n"
         "Keep at most one thing Ani should recall later:\n"
@@ -118,10 +234,12 @@ def build_memory_prompt(context: Context) -> str:
         'Write "content" as one short third-person sentence about the user, e.g. '
         '"User loves jazz, especially Coltrane." If nothing qualifies, content is null. '
         "Do not describe Ani or the conversation itself.\n\n"
-        "Output ONLY JSON with keys: content, topic, keywords.\n\n"
-        f"Scene: {context.scene.strip()}\n"
-        f"Dialogue:\n{dialogue}\n\n"
-        "JSON:"
+        'Output ONLY JSON with keys: decision ("new" | "known" | "contradict"), '
+        "content, topic, keywords.\n\n"
+        + known_block
+        + f"Scene: {context.scene.strip()}\n"
+        + f"Dialogue:\n{dialogue}\n\n"
+        + "JSON:"
     )
 
 
@@ -129,7 +247,9 @@ def parse_memory_proposal(raw: str | dict[str, Any]) -> dict[str, Any] | None:
     """Return a normalized proposal, or ``None`` when nothing is worth keeping.
 
     ``content`` is required; a null/blank content means the model abstained.
-    ``topic`` and ``keywords`` are optional and cleaned of blanks.
+    ``topic`` and ``keywords`` are optional and cleaned of blanks. ``decision``
+    is ``new`` / ``known`` / ``contradict``; ``known`` with content means the
+    model is correcting a stored memory, so the caller still writes it.
     """
     if isinstance(raw, str):
         try:
@@ -139,7 +259,15 @@ def parse_memory_proposal(raw: str | dict[str, Any]) -> dict[str, Any] | None:
     if not isinstance(raw, dict):
         return None
 
+    decision = raw.get("decision")
+    decision = (
+        decision.strip().lower()
+        if isinstance(decision, str) and decision.strip()
+        else "new"
+    )
+
     content = raw.get("content")
+    # Blank content means the model abstained, including ``known`` with null.
     if not isinstance(content, str) or not content.strip():
         return None
 
@@ -157,7 +285,22 @@ def parse_memory_proposal(raw: str | dict[str, Any]) -> dict[str, Any] | None:
         )
     )
 
-    return {"content": content.strip(), "topic": topic, "keywords": cleaned}
+    return {
+        "content": content.strip(),
+        "topic": topic,
+        "keywords": cleaned,
+        "decision": decision,
+    }
+
+
+def _normalize(text: str) -> str:
+    return " ".join(text.lower().split()).rstrip(".")
+
+
+def _covered(content: str, known: Sequence[str]) -> bool:
+    """True when ``content`` only restates something already stored."""
+    normalized = _normalize(content)
+    return any(normalized == _normalize(item) for item in known)
 
 
 def build_scene_prompt(context: Context) -> str:
@@ -167,8 +310,10 @@ def build_scene_prompt(context: Context) -> str:
     inferred traits/mood. ``update`` is grounded in present, stated changes only,
     and the rewritten scene is returned in the same JSON so one call does both.
     """
-    dialogue = _render_dialogue(context.dialogue) or "(empty)"
+    dialogue = context.render_dialogue() or "(empty)"
     current = context.scene.strip() or "(unknown)"
+    previous = _render_previous(context.previous, skip_scene=context.scene)
+    previous_block = f"Previous state:\n{previous}\n\n" if previous else ""
     return (
         "You maintain Ani's current scene: ONE short sentence describing what is "
         "going on RIGHT NOW and who Ani is talking to. Ani is a companion, so the "
@@ -203,9 +348,10 @@ def build_scene_prompt(context: Context) -> str:
         '  "what\'s the weather?" -> {"update": false, "scene": null}\n'
         '  "your voice is nice" -> {"update": false, "scene": null}\n\n'
         "Output ONLY JSON with keys: update (bool), scene (string or null).\n\n"
-        f"Current scene: {current}\n"
-        f"Dialogue:\n{dialogue}\n\n"
-        "JSON:"
+        + previous_block
+        + f"Current scene: {current}\n"
+        + f"Dialogue:\n{dialogue}\n\n"
+        + "JSON:"
     )
 
 
@@ -243,16 +389,36 @@ class MemoryState:
         *,
         model: str = LLM,
         chat_fn: Callable[..., Any] = chat,
+        use_recall: bool = True,
     ) -> None:
         self._memory = memory
         self._model = model
         self._chat = chat_fn
+        self._use_recall = use_recall
 
     def update(self, context: Context) -> None:
-        """Ask the model for one memory and write it through ``remember``."""
-        proposal = self._propose(context)
+        """Recall what is already known, then write only new/corrected info."""
+        known = self._recall_known(context)
+        logger.debug(
+            "memory | query=%r known=%d",
+            context.latest_user_text(),
+            len(known),
+        )
+        proposal = self._propose(context, known=known)
         if proposal is None:
+            logger.debug("memory | abstain")
             return
+        # ``known`` with content is a correction the model wants stored; only
+        # skip when the content merely restates a stored memory verbatim.
+        if proposal["decision"] == "known" and _covered(proposal["content"], known):
+            logger.debug("memory | skip duplicate | %s", proposal["content"])
+            return
+        logger.debug(
+            "memory | write decision=%s topic=%r | %s",
+            proposal["decision"],
+            proposal["topic"],
+            proposal["content"],
+        )
         self._memory.remember(
             proposal["content"],
             topic=proposal["topic"],
@@ -260,11 +426,34 @@ class MemoryState:
             with_whom=context.with_whom,  # [WARN] 可能有问题, with whom 应该交给session来实现.
         )
 
-    def _propose(self, context: Context) -> dict[str, Any] | None:
+    def _recall_known(self, context: Context) -> tuple[str, ...]:
+        """Stored memories relevant to this turn, so the model can dedupe."""
+        if not self._use_recall:
+            return ()
+        query = context.latest_user_text()
+        if not query:
+            return ()
+        try:
+            entries = self._memory.recall(query, limit=3, with_whom=context.with_whom)
+            if not entries and context.with_whom:
+                entries = self._memory.recall("", limit=3, with_whom=context.with_whom)
+        except Exception:  # recall is best-effort; never block the write path
+            logger.debug("memory recall skipped", exc_info=True)
+            return ()
+        return tuple(entry.content for entry in entries)
+
+    def _propose(
+        self, context: Context, *, known: Sequence[str] = ()
+    ) -> dict[str, Any] | None:
         try:
             response = self._chat(
                 model=self._model,
-                messages=[{"role": "user", "content": build_memory_prompt(context)}],
+                messages=[
+                    {
+                        "role": "user",
+                        "content": build_memory_prompt(context, known=known),
+                    }
+                ],
                 format="json",
                 options={"temperature": 0.2, "num_predict": 200},
             )
@@ -303,7 +492,9 @@ class SessionState:
         """
         proposal = self._propose(context)
         if proposal is None:
+            logger.debug("session | no change")
             return
+        logger.debug("session | scene -> %s", proposal)
         self._session.update_scene(description=proposal)
 
     def _propose(self, context: Context) -> str | None:
@@ -324,12 +515,91 @@ class SessionState:
     # if you go to a different place, or switched to a different task going on, will scene update?
 
 
+def build_relationship_prompt(context: Context) -> str:
+    """Build the persona-free relationship proposal prompt from the context.
+
+    Reuses the extractor's contract (dimensions only, JSON, no evidence ids) so
+    the domain's proposal shape stays in one place.
+    """
+    dialogue = context.render_dialogue() or "(empty)"
+    previous = _render_previous(context.previous, skip_scene=context.scene)
+    previous_block = f"Previous state:\n{previous}\n\n" if previous else ""
+    snippet = (
+        f"{previous_block}Scene: {context.scene.strip() or '(unknown)'}\n{dialogue}"
+    )
+    return build_extraction_prompt(snippet)
+
+
+def parse_relationship_proposal(
+    raw: str | dict[str, Any],
+) -> dict[str, Any] | None:
+    """Return the parsed proposal object, or ``None`` when nothing is usable.
+
+    Only JSON shape is checked here; range/evidence validation belongs to
+    ``Relationship.apply_proposal``.
+    """
+    if isinstance(raw, dict):
+        return raw
+    return extract_json(raw)
+
+
 class RelationshipState:
     name = "relationship"
     criteria = RELATIONSHIP_CRITERIA
     threshold = RELATIONSHIP_SCORE_THRESHOLD
+    # Like session, this fuses decide + write into one extraction call: the
+    # model itself decides which dimensions changed, so it is not sent through
+    # the shared score gate.
+    self_gating = True
 
-    def update(self, context: Context) -> None: ...
+    def __init__(
+        self,
+        relationship: Relationship,
+        *,
+        target_id: str,
+        owner_id: str | None = None,
+        model: str = LLM,
+        chat_fn: Callable[..., Any] = chat,
+    ) -> None:
+        self._relationship = relationship
+        self._target_id = target_id
+        self._owner_id = owner_id
+        self._model = model
+        self._chat = chat_fn
+
+    def update(self, context: Context) -> None:
+        """Ask the model for a proposal and commit it through the domain.
+
+        The domain is the only writer: ``apply_proposal`` validates ranges and
+        evidence, then applies the partial update atomically. A rejected or
+        unparsable proposal is swallowed so chat keeps working.
+        """
+        proposal = self._propose(context)
+        if proposal is None:
+            logger.debug("relationship | no proposal")
+            return
+        logger.debug("relationship | apply %s", proposal)
+        try:
+            self._relationship.apply_proposal(
+                self._target_id, proposal, owner_id=self._owner_id
+            )
+        except Exception:  # validation/extraction is best-effort
+            logger.debug("relationship proposal skipped", exc_info=True)
+
+    def _propose(self, context: Context) -> dict[str, Any] | None:
+        try:
+            response = self._chat(
+                model=self._model,
+                messages=[
+                    {"role": "user", "content": build_relationship_prompt(context)}
+                ],
+                format="json",
+                options={"temperature": 0.2, "num_predict": 400},
+            )
+            return parse_relationship_proposal(response.message.content)
+        except Exception:  # extraction is best-effort; chat must keep working
+            logger.debug("relationship proposal skipped", exc_info=True)
+            return None
 
 
 class SystemOneScoreGate:
@@ -354,11 +624,7 @@ class SystemOneScoreGate:
         }
         response = self._systemone(
             model=self._model,
-            state={
-                "scene": context.scene,
-                "context": {},
-                "current_dialogue": dict(context.dialogue),
-            },
+            state=context.state(),
             questions=questions,
         )
         decisions: dict[str, bool] = {}
@@ -366,21 +632,41 @@ class SystemOneScoreGate:
             answer = response.answers[state.name]
             if not isinstance(answer, SystemOneScoreAnswer):
                 raise TypeError(f"Expected Score answer for {state.name}")
-            decisions[state.name] = answer.score >= state.threshold
+            passed = answer.score >= state.threshold
+            decisions[state.name] = passed
+            logger.debug(
+                "gate | %s score=%.2f threshold=%.2f -> %s",
+                state.name,
+                answer.score,
+                state.threshold,
+                "update" if passed else "skip",
+            )
         return decisions
 
 
 def default_states(
-    *, memory: Memory | None = None, session: Session | None = None
+    *,
+    memory: Memory | None = None,
+    session: Session | None = None,
+    relationship: Relationship | None = None,
+    target_id: str | None = None,
+    owner_id: str | None = None,
 ) -> list[State]:
     """Compose the built-in states. Adding a state is a one-line append here
-    (or pass an explicit ``states`` list to :func:`notice`)."""
+    (or pass an explicit ``states`` list to :func:`notice`).
+
+    ``relationship`` needs an explicit ``target_id`` (the subject the record is
+    for); without it the relationship state is skipped rather than guessing.
+    """
     states: list[State] = []
     if memory is not None:
         states.append(MemoryState(memory))
     if session is not None:
         states.append(SessionState(session))
-    states.append(RelationshipState())
+    if relationship is not None and target_id is not None:
+        states.append(
+            RelationshipState(relationship, target_id=target_id, owner_id=owner_id)
+        )
     return states
 
 
@@ -389,6 +675,9 @@ def notice(
     *,
     memory: Memory | None = None,
     session: Session | None = None,
+    relationship: Relationship | None = None,
+    target_id: str | None = None,
+    owner_id: str | None = None,
     states: Sequence[State] | None = None,
     gate: Gate | None = None,
 ) -> None:
@@ -399,7 +688,13 @@ def notice(
     choice or LLM gate) without touching the loop.
     """
     if states is None:
-        states = default_states(memory=memory, session=session)
+        states = default_states(
+            memory=memory,
+            session=session,
+            relationship=relationship,
+            target_id=target_id,
+            owner_id=owner_id,
+        )
     gate = gate or SystemOneScoreGate()
 
     # Self-gating states fuse decide+act into one call and are run directly;

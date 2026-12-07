@@ -1,20 +1,21 @@
-"""Scaffold: the target companion-loop shape, NOT a runnable entrypoint.
+"""Companion loop: respond -> speak -> notice (state update).
 
-This module is an unfinished sketch (``companion_loop`` calls ``respond`` /
-``speak`` which are not defined here) and is not imported by anything. The live
-entrypoint is ``chat.py``. Keep this file as a design reference for the future
-runtime; do not treat it as the program to run.
+``companion_loop`` is the runtime shape; ``chat.py`` remains the live entrypoint.
+Each turn generates and speaks a reply, then ``notice`` decides which state
+(memory / session / relationship) to update.
 
 See ``docs/KnownPitfalls/prefix-cache-and-window.md`` before changing it.
 """
 
 import logging
+import sys
 
 from brain.language.language import stream_sentences
 from brain.language.llm import stream_tokens
 from brain.memory import Memory
 from brain.system_one.feel import analyze
 from brain.system_one.notice import Context, notice
+from debug_log import configure as configure_debug
 from relationship import Relationship
 from relationship.render import (
     ensure_identity,
@@ -28,7 +29,13 @@ from voice.fish_audio.tag_formatting import tag_formatting
 
 SCENE = "Ani, a 22-year-old goth woman, talking with the user late at night."
 
-logger = logging.getLogger(__name__)
+# How many recent exchanges the notice stage reads. Short lines ("he just left",
+# "your turn") only make sense against the turns they refer back to.
+NOTICE_ROUNDS = 3
+
+# Fixed name so a direct ``python runtime.py`` run logs as "runtime", not
+# "__main__" (which is what ``__name__`` resolves to for an entrypoint).
+logger = logging.getLogger("runtime")
 
 OWNER_SUBJECT_ID = "subj_ani"
 USER_SUBJECT_ID = "subj_user"
@@ -57,64 +64,84 @@ session = Session(
 )
 
 
-def _dialogue_snapshot() -> dict[str, str]:
-    """Most recent user and Ani turn, as speaker -> text, the shape notice expects."""
-    dialogue: dict[str, str] = {}
-    for message in reversed(session.messages):
-        role = message.get("role")
-        if role == "user":
-            speaker = "User"
-        elif role == "assistant":
-            speaker = "Ani"
-        else:
-            continue
-        content = str(message.get("content", "")).strip()
-        if content and speaker not in dialogue:
-            dialogue[speaker] = content
-        if "User" in dialogue and "Ani" in dialogue:
-            break
+def _turns() -> int:
+    """Completed user turns, read safely from the scene snapshot."""
+    return int((session.scene().context or {}).get("turns", 0))
 
-    ordered: dict[str, str] = {}
-    if "User" in dialogue:
-        ordered["User"] = dialogue["User"]
-    if "Ani" in dialogue:
-        ordered["Ani"] = dialogue["Ani"]
-    return ordered
+
+def _previous_state() -> dict[str, str]:
+    """Last known state the notice stage compares this turn against."""
+    previous: dict[str, str] = {}
+    if relationship is None:
+        return previous
+    try:
+        previous["relationship"] = relationship_context(
+            relationship,
+            target_id=USER_SUBJECT_ID,
+            owner_id=OWNER_SUBJECT_ID,
+        )
+    except Exception:  # context render is best-effort
+        logger.debug("relationship context unavailable for notice", exc_info=True)
+    return previous
 
 
 def _notice_context() -> Context:
-    scene = session.scene()
-    return Context(
-        scene=scene.description,
-        dialogue=_dialogue_snapshot(),
-        with_whom=scene.who,
+    previous = _previous_state()
+    previous["scene"] = session.scene().description
+    context = Context.from_session(session, rounds=NOTICE_ROUNDS, previous=previous)
+    logger.debug(
+        "context | turns=%d history=%d previous=%s",
+        _turns(),
+        len(context.history),
+        sorted(context.previous),
     )
+    return context
 
 
-def companion_loop():
+def _with_relationship_context(messages: list[dict]) -> list[dict]:
+    """Attach the current relationship state as a non-authoritative instruction."""
+    if relationship is None:
+        return messages
+    try:
+        return inject_relationship_context(
+            messages,
+            relationship_context(
+                relationship,
+                target_id=USER_SUBJECT_ID,
+                owner_id=OWNER_SUBJECT_ID,
+            ),
+        )
+    except Exception:  # context injection is best-effort
+        logger.debug("relationship context injection failed", exc_info=True)
+        return messages
+
+
+def speak(sentence: str) -> None:
+    """Tag one sentence with Ani's feeling and hand it to the audio service."""
+    feeling = analyze(scene=SCENE, utterance=sentence)
+    logger.debug(
+        "feel | emotions=%s delivery=%s | %s",
+        feeling.emotions,
+        feeling.delivery,
+        sentence.strip(),
+    )
+    tag_formatting(feeling=feeling, text=sentence)
+
+
+def respond() -> bool:
+    """Read one user turn, speak Ani's reply, and persist it.
+
+    Returns ``False`` when input is closed so the companion loop can stop.
     """
-    1. Generate Response to the prompt
-    2. Launch the audio playing service in BG(and cut the already playing sound last round)
-    3. LLM decides if she should record something into her memory.
-    """
-    while True:
-        # Respond to the user
-        respond()
-        # AUdio playing in background, [TODO] refactor /voice/api/stream.py
-        speak()
-        # state Update, system 1 decides if it should update states and which(by choice, but can it run multiple choices?)
-        # session update, or relationship update, or memory update. usually memory update comes together with relationship update. Must be some important event.
-        try:
-            notice(_notice_context(), memory=memory, session=session)
-        except Exception:  # notice is best-effort; never break the loop
-            logger.debug("notice stage failed", exc_info=True)
+    try:
+        user_input = input("You: ")
+    except EOFError:
+        return False
 
+    session.trim()
+    session.add_user(user_input)
 
-def main():
-    messages = session.messages
-
-    # The initial user message is a meaningful direct interaction (§8.1):
-    # ensure identities, create the record once, and inject the rendered state.
+    # First real input is the meaningful direct interaction (§8.1).
     if relationship is not None:
         try:
             ensure_identity(
@@ -127,33 +154,84 @@ def main():
                 owner_id=OWNER_SUBJECT_ID,
                 target_id=USER_SUBJECT_ID,
             )
-            messages = inject_relationship_context(
-                messages,
-                relationship_context(
-                    relationship,
-                    target_id=USER_SUBJECT_ID,
-                    owner_id=OWNER_SUBJECT_ID,
-                ),
+        except Exception:  # record setup is best-effort
+            logger.debug("relationship record setup failed", exc_info=True)
+
+    print("Ani:", flush=True)
+    messages = _with_relationship_context(session.messages)
+    logger.debug(
+        "turn %d | user=%r | prompt_messages=%d",
+        _turns(),
+        user_input,
+        len(messages),
+    )
+    reply_parts: list[str] = []
+    for index, sentence in enumerate(stream_sentences(stream_tokens(messages)), 1):
+        logger.debug("sentence %d | %s", index, sentence.strip())
+        reply_parts.append(sentence)
+        speak(sentence)
+    reply = "".join(reply_parts)
+    session.add_assistant(reply)
+    logger.debug("reply | %s", reply.strip())
+    return True
+
+
+def companion_loop() -> None:
+    """Respond, speak, then let notice decide which states to update.
+
+    ``notice`` fuses decide+write for session/relationship and shares one score
+    call for memory, so a single pass per reply is all the loop needs.
+    """
+    while respond():
+        logger.debug("notice | start")
+        try:
+            notice(
+                _notice_context(),
+                memory=memory,
+                session=session,
+                relationship=relationship,
+                target_id=USER_SUBJECT_ID,
+                owner_id=OWNER_SUBJECT_ID,
             )
-        except Exception:  # context injection is best-effort
-            logger.debug("relationship context injection failed", exc_info=True)
-            messages = session.messages
+        except Exception:  # notice is best-effort; never break the loop
+            logger.debug("notice stage failed", exc_info=True)
+        else:
+            logger.debug("notice | done | scene=%r", session.scene().description)
+
+
+def main() -> None:
+    """Create the relationship identity once, run the loop, review at exit."""
+    log_path = configure_debug()
+    if log_path is not None:
+        # stderr, not stdout: the conversation stream stays clean.
+        print(f"[debug] trace -> {log_path}", file=sys.stderr, flush=True)
+    logger.info(
+        "session start | scene=%r who=%s owner=%s",
+        SCENE,
+        USER_SUBJECT_ID,
+        OWNER_SUBJECT_ID,
+    )
+
+    if relationship is not None:
+        try:
+            ensure_identity(
+                relationship,
+                owner_id=OWNER_SUBJECT_ID,
+                target_id=USER_SUBJECT_ID,
+            )
+        except Exception:  # subject setup is best-effort
+            logger.debug("relationship identity setup failed", exc_info=True)
 
     try:
-        reply_parts: list[str] = []
-        for sentence in stream_sentences(stream_tokens(messages)):
-            reply_parts.append(sentence)
-            feeling = analyze(scene=SCENE, utterance=sentence)
-            tag_formatting(feeling=feeling, text=sentence)
+        companion_loop()
+    except KeyboardInterrupt:
+        pass
     finally:
-        # Persist the reply, then let the notice stage decide what (if anything)
-        # is worth keeping. Per reply, not per message.
-        session.add_assistant("".join(reply_parts))
-        try:
-            notice(_notice_context(), memory=memory, session=session)
-        except Exception:  # notice is best-effort
-            logger.debug("notice stage failed", exc_info=True)
-
+        logger.info(
+            "session end | turns=%d scene=%r",
+            _turns(),
+            session.scene().description,
+        )
         # One dormancy/wake review at the session boundary (§8.2); never per message.
         if relationship is not None:
             try:

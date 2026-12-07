@@ -33,7 +33,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ollama  # noqa: E402
 from eval_session_notice import (  # noqa: E402
     SAMPLES,
-    SCENE,
+    _build_context,
     _metrics,
     _report,
     _score,
@@ -45,7 +45,11 @@ from ollama import (  # noqa: E402
     systemone,
 )
 
-from brain.system_one.notice import SESSION_SCORE_THRESHOLD  # noqa: E402
+from brain.system_one.notice import (  # noqa: E402
+    SESSION_SCORE_THRESHOLD,
+    Context,
+    build_scene_prompt,
+)
 from config.models import LLM, SYSTEM_ONE_MODEL  # noqa: E402
 
 CHOICE_CRITERIA = {
@@ -80,48 +84,17 @@ NOUL_INSTRUCTIONS = (
     "change where the conversation is happening now."
 )
 
-# Ani-specific: a companion maintains "what is happening now", not user facts
-# (memory) and not inferred traits/mood. Grounded, present, stated only.
-LLM_DECISION_PROMPT = (
-    "You maintain Ani's current scene: ONE short sentence describing what is "
-    "going on RIGHT NOW and who Ani is talking to. Ani is a companion, so the "
-    "scene is about the present interaction, not the user's biography.\n\n"
-    "Update the scene when the latest line changes what is happening now or "
-    "next in this interaction:\n"
-    '- someone new joins or leaves ("Ken just came in", "mom is here", "Ken left")\n'
-    '- the place/setting changes ("let\'s move to the kitchen", "we\'re at the cafe")\n'
-    '- an activity/task starts or ends ("let\'s start debugging", "movie\'s '
-    'starting", "just got off work", "I\'m cooking dinner")\n'
-    '- they explicitly shift to a new shared activity now ("let\'s play chess", '
-    '"back to the compiler")\n\n'
-    "Do NOT update for moods, feelings, weather, small talk, questions, jokes, "
-    "rhetorical lines, or a one-off topic. Do NOT treat a past event or a far-away "
-    'plan unrelated to the present moment as a scene change (e.g. "I want to learn '
-    'Rust this year" is not a scene change; "let\'s start coding now" is). Do NOT '
-    "invent a place, person, or event the user did not state. When genuinely "
-    "unsure, treat the scene as unchanged.\n\n"
-    "Examples:\n"
-    '  "let\'s move to the kitchen" -> {"update": true}\n'
-    '  "I\'m in bed now" -> {"update": true}\n'
-    '  "okay, the movie\'s starting" -> {"update": true}\n'
-    '  "just got off work, heading home" -> {"update": true}\n'
-    '  "switching to studying now" -> {"update": true}\n'
-    '  "im sleepy" -> {"update": false}\n'
-    '  "what\'s the weather?" -> {"update": false}\n'
-    '  "your voice is nice" -> {"update": false}\n\n'
-    'Output ONLY JSON: {"update": true|false}\n\n'
-    f"Current scene: {SCENE}\n"
-    "Dialogue:\n"
-)
+# Ani-specific scene decisions come from ``build_scene_prompt`` in the runtime,
+# so this eval and ``SessionState`` send exactly the same prompt.
 
 
-def _choice_decision(dialogue: dict[str, str], model: str, runs: int) -> float:
+def _choice_decision(context: Context, model: str, runs: int) -> float:
     """Mean P("changed") across runs; threshold this, not the argmax."""
     total = 0.0
     for _ in range(runs):
         response = systemone(
             model=model,
-            state={"scene": SCENE, "context": {}, "current_dialogue": dialogue},
+            state=context.state(),
             questions={
                 "session": {
                     "type": "choice",
@@ -138,13 +111,13 @@ def _choice_decision(dialogue: dict[str, str], model: str, runs: int) -> float:
     return total / runs
 
 
-def _noul_decision(dialogue: dict[str, str], model: str, runs: int) -> float:
+def _noul_decision(context: Context, model: str, runs: int) -> float:
     """Mean noul value P(true) across runs (0 = certain no, 0.5 = unsure)."""
     total = 0.0
     for _ in range(runs):
         response = systemone(
             model=model,
-            state={"scene": SCENE, "context": {}, "current_dialogue": dialogue},
+            state=context.state(),
             questions={
                 "session": {
                     "type": "noul",
@@ -161,19 +134,18 @@ def _noul_decision(dialogue: dict[str, str], model: str, runs: int) -> float:
     return total / runs
 
 
-def _llm_decision(dialogue: dict[str, str], model: str, runs: int) -> float:
-    """Fraction of runs that voted update=true (0..1)."""
-    rendered = "\n".join(f"{k}: {v}" for k, v in dialogue.items())
+def _llm_decision(context: Context, model: str, runs: int) -> float:
+    """Fraction of runs that voted update=true (0..1).
+
+    Uses the production ``build_scene_prompt`` so the eval cannot drift from
+    what ``SessionState`` actually sends.
+    """
+    prompt = build_scene_prompt(context)
     votes = 0
     for _ in range(runs):
         response = ollama.chat(
             model=model,
-            messages=[
-                {
-                    "role": "user",
-                    "content": LLM_DECISION_PROMPT + rendered + "\n\nJSON:",
-                }
-            ],
+            messages=[{"role": "user", "content": prompt}],
             format="json",
             options={"temperature": 0.0, "num_predict": 40},
             keep_alive="30m",
@@ -191,7 +163,7 @@ def _rows(samples: list[dict], scorer) -> list[dict]:
             "id": s["id"],
             "category": s["category"],
             "expected": s["expected"],
-            "score": scorer(s["dialogue"]),
+            "score": scorer(s),
         }
         for s in samples
     ]
@@ -230,14 +202,26 @@ def main() -> None:
     parser.add_argument(
         "--only", choices=["score", "choice", "noul", "llm", "all"], default="all"
     )
+    parser.add_argument(
+        "--context",
+        choices=["minimal", "rich"],
+        default="minimal",
+        help="minimal: latest exchange only; rich: multi-round history + previous state",
+    )
     parser.add_argument("--show-misses", action="store_true")
     args = parser.parse_args()
 
-    print(f"runs={args.runs}  system_one={args.system_one_model}  llm={args.llm_model}")
+    print(
+        f"context={args.context}  runs={args.runs}  "
+        f"system_one={args.system_one_model}  llm={args.llm_model}"
+    )
 
     if args.only in ("score", "all"):
         rows = _rows(
-            SAMPLES, lambda d: _score(d, args.system_one_model, runs=args.runs)
+            SAMPLES,
+            lambda s: _score(
+                _build_context(s, args.context), args.system_one_model, runs=args.runs
+            ),
         )
         _report(rows, args.threshold, show_samples=False)
         _sweep(rows)
@@ -246,7 +230,10 @@ def main() -> None:
 
     if args.only in ("choice", "all"):
         rows = _rows(
-            SAMPLES, lambda d: _choice_decision(d, args.system_one_model, args.runs)
+            SAMPLES,
+            lambda s: _choice_decision(
+                _build_context(s, args.context), args.system_one_model, args.runs
+            ),
         )
         _sweep_prob(rows, "kev-choice (P(changed))")
         if args.show_misses:
@@ -254,14 +241,22 @@ def main() -> None:
 
     if args.only in ("noul", "all"):
         rows = _rows(
-            SAMPLES, lambda d: _noul_decision(d, args.system_one_model, args.runs)
+            SAMPLES,
+            lambda s: _noul_decision(
+                _build_context(s, args.context), args.system_one_model, args.runs
+            ),
         )
         _sweep_prob(rows, "kev-noul (P(true))")
         if args.show_misses:
             _show_misses(rows, 0.5, "kev-noul")
 
     if args.only in ("llm", "all"):
-        rows = _rows(SAMPLES, lambda d: _llm_decision(d, args.llm_model, args.runs))
+        rows = _rows(
+            SAMPLES,
+            lambda s: _llm_decision(
+                _build_context(s, args.context), args.llm_model, args.runs
+            ),
+        )
         _sweep_prob(rows, "llm-decision (update vote)")
         if args.show_misses:
             _show_misses(rows, 0.5, "llm-decision")
