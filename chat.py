@@ -34,6 +34,7 @@ from relationship.render import (
 from session.opening import build_opening_seed, load_persona
 from session.scene import SceneContext
 from session.session import Session
+from session.summary import summarize_session
 from timing import stamp as _stamp
 from voice.api.stream import REFERENCE_ID, TTS_MODEL, Player
 from voice.fish_audio.stream import stream_with_retry
@@ -86,9 +87,42 @@ OWNER_SUBJECT_ID = "subj_ani"
 USER_SUBJECT_ID = "subj_user"
 USER_CHANNEL_ALIAS = "local"
 
+# Session-continuity entries live in memory under these topics. Writing one per
+# session is append-only; recall picks the latest by ``happened_at``.
+SESSION_SCENE_TOPIC = "session_scene"
+SESSION_SUMMARY_TOPIC = "session_summary"
+
+
+def _recall_session(topic: str) -> str | None:
+    """Latest continuity entry for ``topic``, or ``None`` when there is none."""
+    if memory is None:
+        return None
+    try:
+        entries = memory.recall("", limit=1, with_whom=USER_SUBJECT_ID, topic=topic)
+    except Exception:  # continuity is best-effort
+        logger.debug("session continuity recall failed", exc_info=True)
+        return None
+    if not entries:
+        return None
+    text = entries[0].content.strip()
+    return text or None
+
+
+previous_scene = _recall_session(SESSION_SCENE_TOPIC)
+previous_summary = _recall_session(SESSION_SUMMARY_TOPIC)
+logger.debug("continuity | scene=%r summary=%r", previous_scene, previous_summary)
+
 session = Session(
-    seed=build_opening_seed(ani_persona, now=now, period=period),
-    scene_description=SCENE,
+    seed=build_opening_seed(
+        ani_persona,
+        now=now,
+        period=period,
+        previous_scene=previous_scene,
+        previous_summary=previous_summary,
+    ),
+    # Continue from where the last session left off, so feel/notice start with
+    # the same situation the opening prompt describes.
+    scene_description=previous_scene or SCENE,
     who=USER_SUBJECT_ID,
 )
 
@@ -420,12 +454,47 @@ def companion_loop() -> None:
         _update_states()
 
 
+def _save_session_continuity() -> None:
+    """Persist the last scene and a summary for the next session's opening."""
+    if memory is None or _turns() == 0:
+        return
+
+    scene = (session.scene().description or "").strip()
+    if scene:
+        try:
+            memory.remember(
+                scene,
+                topic=SESSION_SCENE_TOPIC,
+                keywords=("scene",),
+                with_whom=USER_SUBJECT_ID,
+            )
+        except Exception:  # continuity is best-effort
+            logger.debug("last scene write failed", exc_info=True)
+
+    # Drop the persona/runtime seed: only the real dialogue is summarized.
+    summary = summarize_session(session.transcript[1:])
+    if summary:
+        try:
+            memory.remember(
+                summary,
+                topic=SESSION_SUMMARY_TOPIC,
+                keywords=("session", "summary"),
+                with_whom=USER_SUBJECT_ID,
+            )
+        except Exception:  # continuity is best-effort
+            logger.debug("session summary write failed", exc_info=True)
+
+
 def main() -> None:
     log_path = configure_debug()
     if log_path is not None:
         # stderr, not stdout: the conversation stream stays clean.
         print(f"[debug] trace -> {log_path}", file=sys.stderr, flush=True)
-    logger.info("session start | scene=%r who=%s", SCENE, USER_SUBJECT_ID)
+    logger.info(
+        "session start | scene=%r who=%s",
+        session.scene().description,
+        USER_SUBJECT_ID,
+    )
 
     print("Ani:", flush=True)
     session.add_assistant(
@@ -453,6 +522,8 @@ def main() -> None:
                 )
             except Exception:  # boundary review is best-effort
                 logger.debug("relationship session boundary failed", exc_info=True)
+        # Remember how this session ended for the next opening.
+        _save_session_continuity()
 
 
 if __name__ == "__main__":

@@ -64,5 +64,47 @@ class TestPersonScopedRecall(MemoryTestCase):
         self.assertEqual([entry.id for entry in entries], [mine])
 
 
+class TestTopicScopedRecall(MemoryTestCase):
+    def test_empty_query_returns_latest_entry_for_topic(self):
+        self.memory.remember(
+            "We made pasta.",
+            topic="session_summary",
+            with_whom="subj_user",
+            happened_at="2026-12-07T10:00:00+00:00",
+        )
+        latest = self.memory.remember(
+            "We went to bed early.",
+            topic="session_summary",
+            with_whom="subj_user",
+            happened_at="2026-12-08T10:00:00+00:00",
+        )
+        self.memory.remember(
+            "In the kitchen.",
+            topic="session_scene",
+            with_whom="subj_user",
+            happened_at="2026-12-08T11:00:00+00:00",
+        )
+
+        entries = self.memory.recall(
+            "", limit=1, with_whom="subj_user", topic="session_summary"
+        )
+
+        self.assertEqual([entry.id for entry in entries], [latest])
+
+    def test_topic_filter_applies_to_keyword_search(self):
+        mine = self.memory.remember(
+            "We discussed music.", topic="session_summary", with_whom="subj_user"
+        )
+        self.memory.remember(
+            "We discussed music.", topic="preference", with_whom="subj_user"
+        )
+
+        entries = self.memory.recall(
+            "music", with_whom="subj_user", topic="session_summary"
+        )
+
+        self.assertEqual([entry.id for entry in entries], [mine])
+
+
 if __name__ == "__main__":
     unittest.main()

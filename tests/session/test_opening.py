@@ -25,6 +25,37 @@ OUTPUT_FORMAT_RULES = (
 )
 
 
+def test_opening_seed_has_no_previous_session_block_by_default():
+    seed = build_opening_seed("PERSONA TEXT", now=NOW, period=PERIOD)
+
+    assert "[Previous Session" not in seed
+
+
+def test_opening_seed_carries_last_scene_and_summary():
+    seed = build_opening_seed(
+        "PERSONA TEXT",
+        now=NOW,
+        period=PERIOD,
+        previous_scene="In the kitchen, talking with the user.",
+        previous_summary="We cooked dinner and talked about her new job.",
+    )
+
+    assert "[Previous Session: how it ended]" in seed
+    assert "Last scene: In the kitchen, talking with the user." in seed
+    assert "What happened: We cooked dinner and talked about her new job." in seed
+    # The opening instruction still closes the prompt.
+    assert seed.endswith("The user has connected. Initiate a natural conversation.")
+
+
+def test_opening_seed_accepts_only_a_scene():
+    seed = build_opening_seed(
+        "PERSONA TEXT", now=NOW, period=PERIOD, previous_scene="At home."
+    )
+
+    assert "Last scene: At home." in seed
+    assert "What happened:" not in seed
+
+
 def test_opening_seed_keeps_persona_and_appends_runtime_event():
     seed = build_opening_seed("PERSONA TEXT", now=NOW, period=PERIOD)
 

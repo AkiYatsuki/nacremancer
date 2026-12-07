@@ -122,28 +122,46 @@ class Store:
     # -- reads -------------------------------------------------------------
 
     @staticmethod
-    def _person_clause(with_whom: str | None) -> tuple[str, tuple[str, ...]]:
-        if with_whom is None:
-            return "", ()
-        return " AND m.with_whom = ?", (with_whom,)
+    def _filters(
+        with_whom: str | None, topic: str | None
+    ) -> tuple[str, tuple[str, ...]]:
+        clauses: list[str] = []
+        params: list[str] = []
+        if with_whom is not None:
+            clauses.append(" AND m.with_whom = ?")
+            params.append(with_whom)
+        if topic is not None:
+            clauses.append(" AND m.topic = ?")
+            params.append(topic)
+        return "".join(clauses), tuple(params)
 
     def search_fts(
-        self, match: str, limit: int, *, with_whom: str | None = None
+        self,
+        match: str,
+        limit: int,
+        *,
+        with_whom: str | None = None,
+        topic: str | None = None,
     ) -> list[MemoryEntry]:
         """Full-text hits, best match first (bm25 order)."""
-        person_sql, person_params = self._person_clause(with_whom)
+        filter_sql, filter_params = self._filters(with_whom, topic)
         rows = self._conn.execute(
             f"SELECT m.{_ENTRY_COLUMNS.replace(', ', ', m.')} "
             "FROM memory_entry_fts JOIN memory_entries m "
             "ON m.rowid = memory_entry_fts.rowid "
-            f"WHERE memory_entry_fts MATCH ?{person_sql} "
+            f"WHERE memory_entry_fts MATCH ?{filter_sql} "
             "ORDER BY bm25(memory_entry_fts) LIMIT ?",
-            (match, *person_params, limit),
+            (match, *filter_params, limit),
         ).fetchall()
         return [_to_entry(row) for row in rows]
 
     def search_like(
-        self, terms: list[str], limit: int, *, with_whom: str | None = None
+        self,
+        terms: list[str],
+        limit: int,
+        *,
+        with_whom: str | None = None,
+        topic: str | None = None,
     ) -> list[MemoryEntry]:
         """Substring fallback for scripts FTS5 does not tokenize (e.g. CJK)."""
         if not terms:
@@ -153,27 +171,31 @@ class Store:
             f"{column} LIKE ?" for term in terms for column in columns
         )
         params = [f"%{term}%" for term in terms for _ in columns]
-        person_sql, person_params = self._person_clause(with_whom)
+        filter_sql, filter_params = self._filters(with_whom, topic)
         rows = self._conn.execute(
             f"SELECT m.{_ENTRY_COLUMNS.replace(', ', ', m.')} "
             "FROM memory_entries m "
-            f"WHERE ({clauses}){person_sql} "
+            f"WHERE ({clauses}){filter_sql} "
             "ORDER BY m.happened_at DESC, m.recorded_at DESC LIMIT ?",
-            (*params, *person_params, limit),
+            (*params, *filter_params, limit),
         ).fetchall()
         return [_to_entry(row) for row in rows]
 
     def recent_entries(
-        self, limit: int, *, with_whom: str | None = None
+        self,
+        limit: int,
+        *,
+        with_whom: str | None = None,
+        topic: str | None = None,
     ) -> list[MemoryEntry]:
-        """Most recent entries, optionally only those with one person."""
-        person_sql, person_params = self._person_clause(with_whom)
+        """Most recent entries, optionally only one person and/or one topic."""
+        filter_sql, filter_params = self._filters(with_whom, topic)
         rows = self._conn.execute(
             f"SELECT m.{_ENTRY_COLUMNS.replace(', ', ', m.')} "
             "FROM memory_entries m "
-            f"WHERE 1 = 1{person_sql} "
+            f"WHERE 1 = 1{filter_sql} "
             "ORDER BY m.happened_at DESC, m.recorded_at DESC LIMIT ?",
-            (*person_params, limit),
+            (*filter_params, limit),
         ).fetchall()
         return [_to_entry(row) for row in rows]
 

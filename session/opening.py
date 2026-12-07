@@ -21,12 +21,48 @@ def load_persona(path: Path | str = PERSONA_PATH) -> str:
     return Path(path).read_text(encoding="utf-8")
 
 
-def build_opening_seed(persona: str, *, now: datetime, period: str) -> str:
-    """Compose the opening seed: persona + the ``USER_CONNECTED`` event."""
-    return (
+def _build_previous_session(scene: str | None, summary: str | None) -> str:
+    """Render how the last session ended, or ``""`` when nothing is known.
+
+    The block is labelled as Ani's own memory so the model can use it without
+    inventing a past (the persona's output contract allows exactly this).
+    """
+    scene = (scene or "").strip()
+    summary = (summary or "").strip()
+    if not scene and not summary:
+        return ""
+
+    lines = ["[Previous Session: how it ended]"]
+    if scene:
+        lines.append(f"Last scene: {scene}")
+    if summary:
+        lines.append(f"What happened: {summary}")
+    lines.append(
+        "This is your own memory of the last time the user was here. "
+        "Treat it as true, but do not narrate it or invent anything beyond it."
+    )
+    return "\n".join(lines)
+
+
+def build_opening_seed(
+    persona: str,
+    *,
+    now: datetime,
+    period: str,
+    previous_scene: str | None = None,
+    previous_summary: str | None = None,
+) -> str:
+    """Compose the opening seed: persona + runtime event + last-session memory.
+
+    Passing no previous-scene/summary reproduces the original bytes exactly, so
+    a fresh install and the cached prefix are unchanged.
+    """
+    seed = (
         persona
         + "\n\n[Runtime Event: USER_CONNECTED]\n"
         + f"It is now {now:%H:%M}, {period}.\n"
-        "The user has connected. "
-        "Initiate a natural conversation."
     )
+    previous = _build_previous_session(previous_scene, previous_summary)
+    if previous:
+        seed += f"\n{previous}\n\n"
+    return seed + "The user has connected. Initiate a natural conversation."

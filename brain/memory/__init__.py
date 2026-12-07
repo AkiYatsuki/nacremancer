@@ -4,7 +4,7 @@ The surface is intentionally two operations:
 
 - :meth:`Memory.remember` — write one session-level entry.
 - :meth:`Memory.recall` — search entries by keyword, optionally scoped to one
-  person (``with_whom``).
+  person (``with_whom``) and/or one topic (``topic``).
 
 Writes are driven by the companion cycle: when Ani notices something worth
 keeping, that stage calls ``remember``. This module does not decide salience,
@@ -84,9 +84,14 @@ class Memory:
         *,
         limit: int = 5,
         with_whom: str | None = None,
+        topic: str | None = None,
     ) -> list[MemoryEntry]:
-        """Search memories; an empty query with ``with_whom`` returns recent ones."""
-        return retrieval.recall(self._store, query, limit, with_whom=with_whom)
+        """Search memories; an empty query with ``with_whom`` or ``topic``
+        returns the most recent matching entries (e.g. the latest session
+        summary)."""
+        return retrieval.recall(
+            self._store, query, limit, with_whom=with_whom, topic=topic
+        )
 
     def close(self) -> None:
         self._store.close()

@@ -5,8 +5,11 @@ Usage::
     python -m brain.memory recall "Rocinante" --limit 5
     python -m brain.memory remember "We fixed the TTS cut-off." \
         --topic "voice" --keyword TTS --with subj_user
+    python -m brain.memory remember "We made pasta and went to bed." \
+        --topic session_summary --with-whom subj_user
 
-``recall`` prints exactly what would be injected into the prompt.
+``recall`` prints exactly what would be injected into the prompt. Pass
+``--topic session_summary`` to inspect the entry the next session will read.
 """
 
 import argparse
@@ -19,7 +22,12 @@ from brain.memory.context import build_recalled_context
 
 def _recall(args) -> int:
     with Memory(Path(args.db)) as memory:
-        entries = memory.recall(args.query, limit=args.limit, with_whom=args.with_whom)
+        entries = memory.recall(
+            args.query,
+            limit=args.limit,
+            with_whom=args.with_whom,
+            topic=args.topic,
+        )
         if not entries:
             print(f"no memories matched {args.query!r}", file=sys.stderr)
             return 1
@@ -59,6 +67,7 @@ def main(argv: list[str] | None = None) -> int:
     recall_parser.add_argument("query")
     recall_parser.add_argument("--limit", type=int, default=5)
     recall_parser.add_argument("--with-whom", dest="with_whom")
+    recall_parser.add_argument("--topic")
     recall_parser.add_argument("--db", default=str(DEFAULT_DB_PATH))
     recall_parser.set_defaults(handler=_recall)
 

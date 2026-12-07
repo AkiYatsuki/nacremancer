@@ -15,7 +15,6 @@ Do not make it complicated. Make it simple and easy to use:
 - Write new memory entries
 - Search in memory(已实现Episodic Recall)
 
-
 # Entries
 
 - session:
@@ -23,4 +22,6 @@ Do not make it complicated. Make it simple and easy to use:
   - 主题 topic(and key words for quick search)
   - with 谁(由relationship的社会属性给出, 可以通过人物作为key来检索)
 - 内容, 由LLM生成, 后续可能给专门的*MEMORY_MODEL*处理记忆
-
+- 会话续接(chat.py 在 session 结束写入, 下次开始读取最近一条):
+  - `topic=session_scene`: 上一 session 结束时的 scene
+  - `topic=session_summary`: 上一 session 的 LLM 摘要

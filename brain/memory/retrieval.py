@@ -94,13 +94,14 @@ def recall(
     limit: int = 5,
     *,
     with_whom: str | None = None,
+    topic: str | None = None,
 ) -> list[MemoryEntry]:
-    """Return relevant entries, optionally scoped to one person.
+    """Return relevant entries, optionally scoped to one person and/or topic.
 
-    An empty query is still useful when ``with_whom`` is given: it returns the
-    most recent memories about that person, which is the "recall by person"
-    path described in MEMORY.md. With neither, recall abstains rather than
-    matching noise.
+    An empty query is still useful when ``with_whom`` or ``topic`` is given: it
+    returns the most recent matching memories, which is the "recall by person /
+    by kind" path described in MEMORY.md. With none of them, recall abstains
+    rather than matching noise.
     """
     if limit <= 0:
         return []
@@ -108,13 +109,17 @@ def recall(
     terms = _content_terms(query)
     if not terms:
         return (
-            store.recent_entries(limit, with_whom=with_whom)
-            if with_whom is not None
+            store.recent_entries(limit, with_whom=with_whom, topic=topic)
+            if with_whom is not None or topic is not None
             else []
         )
 
-    keyword = store.search_fts(_fts_query(query), limit * 2, with_whom=with_whom)
-    like = store.search_like(_cjk_terms(query), limit * 2, with_whom=with_whom)
+    keyword = store.search_fts(
+        _fts_query(query), limit * 2, with_whom=with_whom, topic=topic
+    )
+    like = store.search_like(
+        _cjk_terms(query), limit * 2, with_whom=with_whom, topic=topic
+    )
 
     required = _min_shared_terms(terms)
     scores: dict[str, float] = {}
