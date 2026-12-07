@@ -116,6 +116,20 @@ class Session:
         back to the low-water size. The transcript is untouched."""
         self.messages = maybe_trim_history(self.messages, self._max, self._high_water)
 
+    def update_scene(
+        self, *, description: str | None = None, who: str | None = None
+    ) -> None:
+        """Write interface for the current scene snapshot.
+
+        The notice stage's ``SessionState`` calls this after a gate decision,
+        passing only the fields that changed. This is the single sanctioned way
+        to mutate the scene; callers never touch the description/who directly.
+        """
+        if description is not None:
+            self._scene_description = description
+        if who is not None:
+            self._who = who
+
     def reset(self) -> None:
         """Drop the whole conversation (window **and** full record).
 

@@ -105,7 +105,7 @@ def companion_loop():
         # state Update, system 1 decides if it should update states and which(by choice, but can it run multiple choices?)
         # session update, or relationship update, or memory update. usually memory update comes together with relationship update. Must be some important event.
         try:
-            notice(_notice_context(), memory=memory)
+            notice(_notice_context(), memory=memory, session=session)
         except Exception:  # notice is best-effort; never break the loop
             logger.debug("notice stage failed", exc_info=True)
 
@@ -150,7 +150,7 @@ def main():
         # is worth keeping. Per reply, not per message.
         session.add_assistant("".join(reply_parts))
         try:
-            notice(_notice_context(), memory=memory)
+            notice(_notice_context(), memory=memory, session=session)
         except Exception:  # notice is best-effort
             logger.debug("notice stage failed", exc_info=True)
 

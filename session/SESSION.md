@@ -5,6 +5,8 @@ Manages context, scenes. What user said and what ani said. This is to govern the
 ## in
 
 - user input (stt record) — appended to both the window and the full transcript
+- update scene — write the current scene snapshot (`.update_scene()`), called by
+  `notice.SessionState` after its gate decides the scene changed
 
 ## out
 
