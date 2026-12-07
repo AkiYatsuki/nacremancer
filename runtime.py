@@ -35,6 +35,23 @@ session = Session(
 )
 
 
+def companion_loop():
+    """
+    1. Generate Response to the prompt
+    2. Launch the audio playing service in BG(and cut the already playing sound last round)
+    3. LLM decides if she should record something into her memory.
+    """
+    while True:
+        # Respond to the user
+        respond()
+        # AUdio playing in background, [TODO] refactor /voice/api/stream.py
+        speak()
+        # state Update, system 1 decides if it should update states and which(by choice, but can it run multiple choices?)
+        # session update, or relationship update, or memory update. usually memory update comes together with relationship update. Must be some important event.
+        update_state()
+        # first decide which states
+
+
 def main():
     messages = session.messages
 
