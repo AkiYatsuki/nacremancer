@@ -169,9 +169,14 @@ class Store:
     def __init__(self, path: str | Path) -> None:
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self._conn = sqlite3.connect(self.path)
+        # Read by the main thread for prompt context, written by the background
+        # notice worker. The serialized threading mode (sqlite3.threadsafety == 3)
+        # serializes access to one connection, so the per-thread guard can be off;
+        # busy_timeout absorbs the brief in-flight windows.
+        self._conn = sqlite3.connect(self.path, check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA foreign_keys = ON")
+        self._conn.execute("PRAGMA busy_timeout = 5000")
         self._migrate()
 
     # -- schema ------------------------------------------------------------

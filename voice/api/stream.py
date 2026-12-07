@@ -8,6 +8,7 @@
 
 import os
 import subprocess
+import sys
 import time
 
 import ollama
@@ -34,7 +35,10 @@ T0 = time.perf_counter()
 
 def stamp(label: str) -> None:
     if TRACE:
-        print(f"[{time.perf_counter() - T0:7.3f}s] {label}", flush=True)
+        # stderr: stdout is reserved for Ani's spoken text.
+        print(
+            f"[{time.perf_counter() - T0:7.3f}s] {label}", file=sys.stderr, flush=True
+        )
 
 
 def warmup_llm() -> None:
@@ -122,7 +126,11 @@ class Player:
 
     def close(self) -> None:
         if self._proc.stdin:
-            self._proc.stdin.close()
+            try:
+                self._proc.stdin.close()
+            except BrokenPipeError, ValueError:  # ffplay already exited
+                pass
+        # Always reap the process even if the pipe was already broken.
         self._proc.wait()
 
 

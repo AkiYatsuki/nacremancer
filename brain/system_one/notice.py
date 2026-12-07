@@ -1,6 +1,8 @@
 import json
 import logging
+import time
 from collections.abc import Callable, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -90,6 +92,39 @@ class Context:
         return str(self.dialogue.get("User", "")).strip()
 
     @classmethod
+    def from_turns(
+        cls,
+        history: Sequence[Mapping[str, Any]],
+        *,
+        scene: str,
+        with_whom: str | None = None,
+        previous: Mapping[str, str] | None = None,
+    ) -> "Context":
+        """Build a context from an immutable turn snapshot plus live state.
+
+        The notice worker snapshots ``history`` on the main thread, so a later
+        turn cannot leak into an earlier notice, but passes the *current* scene
+        and previous state read when the worker actually runs. That way each
+        notice sees the result of the notice before it instead of a stale
+        snapshot taken at enqueue time.
+        """
+        history = tuple(history)
+        dialogue: dict[str, str] = {}
+        for turn in history:
+            role = turn.get("role")
+            if role == "user":
+                dialogue["User"] = str(turn.get("content", "")).strip()
+            elif role == "assistant":
+                dialogue["Ani"] = str(turn.get("content", "")).strip()
+        return cls(
+            scene=scene,
+            dialogue=dialogue,
+            history=history,
+            previous=dict(previous or {}),
+            with_whom=with_whom,
+        )
+
+    @classmethod
     def from_session(
         cls,
         session: Session,
@@ -104,22 +139,12 @@ class Context:
         shape older prompts expect. ``previous`` is the last known state render
         (scene, relationship) the states compare this turn against.
         """
-        history = tuple(session.context(rounds=rounds))
-        dialogue: dict[str, str] = {}
-        for turn in history:
-            role = turn.get("role")
-            if role == "user":
-                dialogue["User"] = str(turn.get("content", "")).strip()
-            elif role == "assistant":
-                dialogue["Ani"] = str(turn.get("content", "")).strip()
-
         scene = session.scene()
-        return cls(
+        return cls.from_turns(
+            session.context(rounds=rounds),
             scene=scene.description,
-            dialogue=dialogue,
-            history=history,
-            previous=dict(previous or {}),
             with_whom=scene.who,
+            previous=previous,
         )
 
     def state(self) -> dict[str, Any]:
@@ -680,12 +705,25 @@ def notice(
     owner_id: str | None = None,
     states: Sequence[State] | None = None,
     gate: Gate | None = None,
+    max_workers: int = 1,
+    before_lane: Callable[[], None] | None = None,
 ) -> None:
     """Run the gate once for all states, then update the ones it selects.
 
     ``states`` is caller-supplied so new state types need no change here;
     ``gate`` is pluggable so the scoring strategy can be swapped (e.g. a
     choice or LLM gate) without touching the loop.
+
+    ``max_workers`` caps how many states call the model at once. The default is
+    **1**: the states share the one local model the chat reply uses, and
+    measurements showed concurrent notice requests starve the next reply
+    (first-token latency 0.15s -> ~2.4s with one extra request in flight, ~6.9s
+    with three). Raise it only together with ``OLLAMA_NUM_PARALLEL`` so a slot
+    is always left for the reply.
+
+    ``before_lane`` runs before each state's model call, so the caller can make
+    notice yield to the user (e.g. wait until the reply is no longer generating
+    on the same model).
     """
     if states is None:
         states = default_states(
@@ -702,10 +740,49 @@ def notice(
     gated = [state for state in states if not getattr(state, "self_gating", False)]
     self_gating = [state for state in states if getattr(state, "self_gating", False)]
 
-    if gated:
+    def run_gated() -> None:
+        if before_lane is not None:
+            before_lane()
+        start = time.perf_counter()
         decisions = gate.decide(context, gated)
         for state in gated:
             if decisions.get(state.name):
                 state.update(context)
+        logger.debug(
+            "notice | gated %s in %.1fs",
+            [state.name for state in gated],
+            time.perf_counter() - start,
+        )
+
+    def run_state(state: State) -> None:
+        if before_lane is not None:
+            before_lane()
+        start = time.perf_counter()
+        try:
+            state.update(context)
+        finally:
+            logger.debug(
+                "notice | %s in %.1fs", state.name, time.perf_counter() - start
+            )
+
+    lanes: list[Callable[[], None]] = []
+    if gated:
+        lanes.append(run_gated)
     for state in self_gating:
-        state.update(context)
+        lanes.append(lambda state=state: run_state(state))
+
+    if not lanes:
+        return
+
+    started = time.perf_counter()
+    workers = min(max_workers, len(lanes))
+    if workers > 1:
+        with ThreadPoolExecutor(
+            max_workers=workers, thread_name_prefix="notice"
+        ) as pool:
+            for future in [pool.submit(lane) for lane in lanes]:
+                future.result()
+    else:
+        for lane in lanes:
+            lane()
+    logger.debug("notice | all lanes done in %.1fs", time.perf_counter() - started)

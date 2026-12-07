@@ -19,6 +19,7 @@ Memory summarization reads from a session; sessions never depend on memory, so
 the data flows ``session -> memory``.
 """
 
+import threading
 from datetime import datetime
 
 from session.history import append_user, maybe_trim_history
@@ -48,6 +49,9 @@ class Session:
         max_messages: int = MAX_HISTORY_MESSAGES,
         high_water: int = HIGH_WATER_MESSAGES,
     ) -> None:
+        # The companion cycle runs notice in a background worker that writes the
+        # scene while the main thread appends turns; guard the shared state.
+        self._lock = threading.RLock()
         self.messages: list[dict] = []
         self._transcript: list[dict] = []
         if seed:
@@ -69,7 +73,8 @@ class Session:
     def transcript(self) -> list[dict]:
         """The full append-only record, seed included. A copy: callers must not
         mutate it. Never trimmed; use :meth:`reset` to release it."""
-        return list(self._transcript)
+        with self._lock:
+            return list(self._transcript)
 
     def scene(self) -> SceneContext:
         """Objective snapshot for System One's ``feel.analyze``.
@@ -79,10 +84,13 @@ class Session:
         ``turns`` counts every user input in the full record, so it does not
         shrink when the window trims.
         """
-        turns = sum(1 for m in self._transcript[1:] if m["role"] == "user")
+        with self._lock:
+            turns = sum(1 for m in self._transcript[1:] if m["role"] == "user")
+            description = self._scene_description
+            who = self._who
         return SceneContext(
-            description=self._scene_description,
-            who=self._who,
+            description=description,
+            who=who,
             context={"time": self._clock().isoformat(), "turns": turns},
         )
 
@@ -93,14 +101,16 @@ class Session:
         the LLM prompt. The prompt is ``messages`` (the growing, cache-safe
         window). Reads from the full transcript so it is not bounded by trim.
         """
-        tail = self._transcript[1:]
+        with self._lock:
+            tail = self._transcript[1:]
         return tail[-(rounds * 2) :]
 
     # -- writes ------------------------------------------------------------
 
     def add_user(self, text: str) -> None:
-        append_user(self.messages, text)
-        append_user(self._transcript, text)
+        with self._lock:
+            append_user(self.messages, text)
+            append_user(self._transcript, text)
 
     def add_assistant(self, reply: str) -> None:
         # 空回复不能入历史：会让角色交替断裂（user,user / 空 assistant），
@@ -108,13 +118,17 @@ class Session:
         if not reply.strip():
             return
         message = {"role": "assistant", "content": reply}
-        self.messages.append(message)
-        self._transcript.append(dict(message))
+        with self._lock:
+            self.messages.append(message)
+            self._transcript.append(dict(message))
 
     def trim(self) -> None:
         """Trim the LLM window only. Exceeds the high-water mark, batch-trims
         back to the low-water size. The transcript is untouched."""
-        self.messages = maybe_trim_history(self.messages, self._max, self._high_water)
+        with self._lock:
+            self.messages = maybe_trim_history(
+                self.messages, self._max, self._high_water
+            )
 
     def update_scene(
         self, *, description: str | None = None, who: str | None = None
@@ -125,10 +139,11 @@ class Session:
         passing only the fields that changed. This is the single sanctioned way
         to mutate the scene; callers never touch the description/who directly.
         """
-        if description is not None:
-            self._scene_description = description
-        if who is not None:
-            self._who = who
+        with self._lock:
+            if description is not None:
+                self._scene_description = description
+            if who is not None:
+                self._who = who
 
     def reset(self) -> None:
         """Drop the whole conversation (window **and** full record).
@@ -137,5 +152,6 @@ class Session:
         instead of living until process exit. Callers that keep talking should
         re-seed (construct a new ``Session`` or ``add_user`` again).
         """
-        self.messages.clear()
-        self._transcript.clear()
+        with self._lock:
+            self.messages.clear()
+            self._transcript.clear()

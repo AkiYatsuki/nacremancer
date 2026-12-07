@@ -5,6 +5,7 @@ import re
 import sys
 import threading
 import time
+from dataclasses import dataclass
 from datetime import datetime
 
 import ollama
@@ -39,6 +40,7 @@ from timing import stamp as _stamp
 from voice.api.stream import REFERENCE_ID, TTS_MODEL, Player
 from voice.fish_audio.stream import stream_with_retry
 from voice.fish_audio.tag_formatting import tag_formatting
+from voice.playback import PlaybackWorker
 
 # 时间线输出由 timing.py 统一控制：默认静默，export ANI_TIMING=1 打开。
 # 结构化 trace 由 debug_log.py 控制：export ANI_DEBUG=1，写 logs/ 而非 stdout。
@@ -50,6 +52,54 @@ logger = logging.getLogger("chat")
 # may finish a session after the first sentence, or the ws can drop after
 # audio started). Reopen a session and keep reading the same queue.
 MAX_TTS_RESUMES = 4
+
+# How many recent exchanges the notice stage reads. Short lines ("he just left",
+# "your turn") only make sense against the turns they refer back to.
+NOTICE_ROUNDS = 3
+
+# Notice calls the same local model as the reply. Run one state's model call at
+# a time by default and yield while the reply is generating, so notice never
+# starves the next reply (measured: concurrent notice requests push reply
+# first-token latency from ~0.15s to ~2.4s for one extra request in flight and
+# ~6.9s for three). Raise ANI_NOTICE_MAX_WORKERS only together with
+# OLLAMA_NUM_PARALLEL so a slot always stays free for the reply.
+NOTICE_MAX_WORKERS = int(os.environ.get("ANI_NOTICE_MAX_WORKERS", "1"))
+
+# Cleared while a reply is generating on the chat model; notice waits on it
+# before each state's model call so it yields to the user.
+_chat_idle = threading.Event()
+_chat_idle.set()
+
+# Set while draining at shutdown: notice then ignores the chat-idle gate so the
+# last turns persist without waiting for a pause.
+_notice_draining = threading.Event()
+
+
+@dataclass(frozen=True)
+class _NoticeJob:
+    """One turn's frozen dialogue, handed to the background notice worker.
+
+    Only the turns are snapshotted on the main thread (so a later turn cannot
+    leak in). Scene and relationship are read when the worker actually runs, so
+    each notice sees the result of the notice before it.
+    """
+
+    history: tuple[dict, ...]
+
+
+# One ffplay across all turns: a reply's audio is queued behind the one being
+# played, so generation for the next turn can overlap playback without a second
+# player opening.
+_playback = PlaybackWorker(Player)
+
+# The FishAudio client is not safe for concurrent streams, so synthesizers take
+# turns; generation and playback still overlap with the serialized TTS.
+_tts_lock = threading.Lock()
+
+# Notice runs off the main thread; a single worker serializes it so scene /
+# memory / relationship writes stay ordered and never race each other.
+_notice_queue: "queue.Queue[_NoticeJob | None]" = queue.Queue()
+_notice_thread: threading.Thread | None = None
 
 ani_persona = load_persona()
 
@@ -179,9 +229,25 @@ def _turns() -> int:
     return int((session.scene().context or {}).get("turns", 0))
 
 
-def _notice_context() -> Context:
-    """Notice inputs for this turn, plus the previous state it compares against."""
-    previous: dict[str, str] = {"scene": session.scene().description}
+def _snapshot_notice_job() -> _NoticeJob:
+    """Freeze this turn's dialogue on the main thread (immutable copy).
+
+    Copying the turn dicts means the worker can read the snapshot while the
+    main thread appends the next turn without sharing mutable state.
+    """
+    history = tuple(dict(turn) for turn in session.context(rounds=NOTICE_ROUNDS))
+    return _NoticeJob(history=history)
+
+
+def _notice_context(job: _NoticeJob) -> Context:
+    """Worker-side context: frozen turns plus the current scene / relationship.
+
+    Reading the live scene and relationship (rather than a snapshot taken at
+    enqueue time) makes each notice see the previous notice's writes, which is
+    what "what changed this turn" is supposed to compare against.
+    """
+    scene = session.scene()
+    previous: dict[str, str] = {"scene": scene.description}
     if relationship is not None:
         try:
             previous["relationship"] = relationship_context(
@@ -191,7 +257,12 @@ def _notice_context() -> Context:
             )
         except Exception:  # context render is best-effort
             logger.debug("relationship context unavailable for notice", exc_info=True)
-    return Context.from_session(session, previous=previous)
+    return Context.from_turns(
+        job.history,
+        scene=scene.description,
+        with_whom=scene.who,
+        previous=previous,
+    )
 
 
 client = FishAudio()
@@ -206,16 +277,18 @@ ollama.chat(
 
 
 def speak(msgs, scene: SceneContext) -> str:
-    """三段解耦的流水线，各段用队列缓冲，互不阻塞。
+    """Generate the reply and start speaking it in the background.
 
-    1. 生成 + 打 tag  -> text_q   （tag 后的句子就是缓冲）
-    2. TTS 合成        -> audio_q  （单条连续 ws，音频连续；独立线程）
-    3. 播放（主线程）  -> ffplay   （只从 audio_q 取音频，独立进程）
+    Generation and TTS stay decoupled by queues, but playback is owned by the
+    module-level :class:`PlaybackWorker` and the synthesizer runs on its own
+    thread. This returns as soon as the LLM stream ends (the text is complete
+    and safe to persist), while feeling-tagging, TTS and playback continue in
+    the background. That lets the next turn and the notice worker start without
+    waiting for the audio to finish.
 
-    返回给 history 的是未打 tag 的纯文本。
+    Returns the un-tagged reply text for history.
     """
     text_q: queue.Queue[str | None] = queue.Queue()
-    audio_q: queue.Queue[bytes | None] = queue.Queue()
     producer_done = threading.Event()
     texts: list[str] = []
     t0 = time.perf_counter()
@@ -223,9 +296,18 @@ def speak(msgs, scene: SceneContext) -> str:
     def stamp(label: str) -> None:
         _stamp(label, since=t0)
 
+    # Register this reply before its synthesizer starts so replies play in turn
+    # order even when a later reply generates faster.
+    audio_q = _playback.open_turn(
+        on_first=lambda: stamp("first_chunk_played"),
+        on_done=lambda: stamp("playback_finished"),
+    )
+
     def produce() -> None:
+        """LLM stream -> guarded sentences on ``text_q`` (text only, no TTS)."""
         first_sentence = True
-        first_analyze = True
+        # Tell the notice worker the chat model is busy so it yields.
+        _chat_idle.clear()
 
         try:
             for sentence in stream_sentences(
@@ -263,30 +345,10 @@ def speak(msgs, scene: SceneContext) -> str:
                     )
 
                 texts.append(clean_sentence)
-                if not clean_said:
-                    continue
-
-                # 2. Kev 开始分析第一句
-                analyze_start = time.perf_counter()
-
-                feeling = analyze(scene=scene.description, utterance=clean_said)
-                logger.debug(
-                    "feel | emotions=%s delivery=%s | %s",
-                    feeling.emotions,
-                    feeling.delivery,
-                    clean_said,
-                )
-
-                # 3. Kev 完成第一次分析
-                if first_analyze:
-                    stamp(
-                        f"first_analyze_finished "
-                        f"({time.perf_counter() - analyze_start:.3f}s)"
-                    )
-                    first_analyze = False
-
-                # 4. 交给 TTS 队列
-                text_q.put(tag_formatting(feeling=feeling, text=clean_said))
+                if clean_said:
+                    # Feeling-tagging happens on the synthesizer side, so this
+                    # thread ends as soon as the LLM stream does.
+                    text_q.put(clean_said)
 
         finally:
             # Set before the sentinel: a consumer that has read ``None`` must
@@ -294,19 +356,42 @@ def speak(msgs, scene: SceneContext) -> str:
             # resume whose iterator then blocks forever).
             producer_done.set()
             text_q.put(None)
+            _chat_idle.set()
 
     def synthesize() -> None:
+        # 同一 FishAudio client 不能并发跑多条流，所以每轮合成串行；生成与播放
+        # 仍与之重叠（合成在后台线程，speak 不等它）。
+        with _tts_lock:
+            _synthesize()
+
+    def _synthesize() -> None:
         # 单条 ws 消费 text_q；auto_flush 让句子停顿后自动 flush。
         # 重连时 texts_iter 会重新从同一个 text_q 续读，前半段不会丢。
         first_text = True  # 跨重试共享：只在第一次真正把文本交给 TTS 时打点
+        first_analyze = True
 
         def texts_iter():
-            nonlocal first_text
+            nonlocal first_text, first_analyze
             while (text := text_q.get()) is not None:
                 if first_text:
                     stamp("first_text_yielded_to_tts")
                     first_text = False
-                yield text
+                # Kev 在合成侧打 tag：produce 在 LLM 流结束时即可收尾。
+                analyze_start = time.perf_counter()
+                feeling = analyze(scene=scene.description, utterance=text)
+                logger.debug(
+                    "feel | emotions=%s delivery=%s | %s",
+                    feeling.emotions,
+                    feeling.delivery,
+                    text,
+                )
+                if first_analyze:
+                    stamp(
+                        f"first_analyze_finished "
+                        f"({time.perf_counter() - analyze_start:.3f}s)"
+                    )
+                    first_analyze = False
+                yield tag_formatting(feeling=feeling, text=text)
 
         stamp("session_started")
         logger.debug("tts | session started")
@@ -365,36 +450,14 @@ def speak(msgs, scene: SceneContext) -> str:
             logger.debug("tts | session finished | chunks=%d", chunks)
             audio_q.put(None)
 
-    producer = threading.Thread(target=produce, daemon=True)
-    synthesizer = threading.Thread(target=synthesize, daemon=True)
+    producer = threading.Thread(target=produce, name="produce", daemon=True)
+    synthesizer = threading.Thread(target=synthesize, name="synthesize", daemon=True)
     producer.start()
     synthesizer.start()
 
-    # 播放段跑在主线程：只消费音频缓冲，不等生成/合成。
-    # 一次回复 = 一个 ffplay（Speech Session）；新 ffplay 才能吃新一段 mp3，
-    # 复用上一轮的 ffplay 会卡在上一段 mp3 的结束标记上而不再出声。
-    player = Player()
-    dump_path = os.environ.get("ANI_AUDIO_DUMP")
-    dump_file = open(dump_path, "wb") if dump_path else None
-    total_bytes = 0
-    try:
-        first_play = True
-        while (audio := audio_q.get()) is not None:
-            if first_play:
-                stamp("first_chunk_played")
-                first_play = False
-            total_bytes += len(audio)
-            if dump_file is not None:
-                dump_file.write(audio)
-            player.write(audio)
-    finally:
-        player.close()
-        if dump_file is not None:
-            dump_file.close()
-        logger.debug("tts | played %d bytes", total_bytes)
-
+    # Return once the text exists; the synthesizer keeps feeding the playback
+    # worker in the background so the next turn (and notice) can start now.
     producer.join()
-    synthesizer.join()
     return "".join(texts).strip()
 
 
@@ -425,26 +488,70 @@ def respond(user_input: str) -> None:
     logger.debug("reply | %s", reply)
 
 
-def _update_states() -> None:
-    """Let system one decide which states (memory/session/relationship) to write."""
-    logger.debug("notice | start")
-    try:
-        notice(
-            _notice_context(),
-            memory=memory,
-            session=session,
-            relationship=relationship,
-            target_id=USER_SUBJECT_ID,
-            owner_id=OWNER_SUBJECT_ID,
+def _notice_yield_to_chat() -> None:
+    """Block notice between lanes while the reply is generating.
+
+    Notice and the reply share one model; letting notice wait for an idle chat
+    model keeps the next reply from queuing behind a state update. At shutdown
+    the gate is bypassed so the last turns still persist.
+    """
+    if _notice_draining.is_set():
+        return
+    _chat_idle.wait()
+
+
+def _notice_worker() -> None:
+    """Serialize background notice: one turn's state writes at a time."""
+    while True:
+        job = _notice_queue.get()
+        if job is None:
+            return
+        logger.debug("notice | start")
+        try:
+            notice(
+                _notice_context(job),
+                memory=memory,
+                session=session,
+                relationship=relationship,
+                target_id=USER_SUBJECT_ID,
+                owner_id=OWNER_SUBJECT_ID,
+                max_workers=NOTICE_MAX_WORKERS,
+                before_lane=_notice_yield_to_chat,
+            )
+        except Exception:  # notice is best-effort; never break the loop
+            logger.debug("notice stage failed", exc_info=True)
+        else:
+            logger.debug("notice | done | scene=%r", session.scene().description)
+
+
+def _start_notice_worker() -> None:
+    global _notice_thread
+    if _notice_thread is None:
+        _notice_thread = threading.Thread(
+            target=_notice_worker, name="notice", daemon=True
         )
-    except Exception:  # notice is best-effort; never break the loop
-        logger.debug("notice stage failed", exc_info=True)
-    else:
-        logger.debug("notice | done | scene=%r", session.scene().description)
+        _notice_thread.start()
+
+
+def _stop_notice_worker() -> None:
+    """Drain pending notice jobs so the last turn is persisted, then stop."""
+    if _notice_thread is None:
+        return
+    _notice_draining.set()  # stop yielding: drain at full speed on exit
+    _notice_queue.put(None)
+    try:
+        _notice_thread.join()
+    except KeyboardInterrupt:  # let a second Ctrl-C leave immediately
+        logger.debug("notice worker join interrupted")
+
+
+def _update_states() -> None:
+    """Queue this turn for the background notice worker (non-blocking)."""
+    _notice_queue.put(_snapshot_notice_job())
 
 
 def companion_loop() -> None:
-    """Reply to each user turn, then let notice update the states."""
+    """Reply to each user turn; notice updates states in the background."""
     while True:
         try:
             user_input = input("You: ")
@@ -496,6 +603,8 @@ def main() -> None:
         USER_SUBJECT_ID,
     )
 
+    _start_notice_worker()
+
     print("Ani:", flush=True)
     session.add_assistant(
         speak(_with_relationship_context(session.messages), session.scene())
@@ -506,6 +615,10 @@ def main() -> None:
     except KeyboardInterrupt:
         pass
     finally:
+        _playback.close()
+        # Drain pending notices first so scene/relationship are current for the
+        # session-boundary review below.
+        _stop_notice_worker()
         logger.info(
             "session end | turns=%d scene=%r",
             _turns(),
