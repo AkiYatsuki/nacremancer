@@ -149,3 +149,127 @@ def sanitize(text: str) -> str:
     if _max_junk_run(tail) >= JUNK_MIN_RUN:
         return text[:last_end].rstrip()
     return text
+
+
+# -- injected context blocks ------------------------------------------------
+#
+# Prompt sections built by ``brain.memory.context`` ride *inside* the assistant
+# turn, so a small model that continues its own turn can parrot the whole block
+# back as speech. This is an output firewall: blocks are removed whole (tags
+# and content) so nothing reaches sentence splitting, emotion analysis, TTS,
+# history, or the archive.
+
+CONTEXT_BLOCK_TAGS = ("session_state", "recalled_context")
+
+
+def _match_open_tag(text: str) -> tuple[str, str] | None:
+    lower = text.lower()
+    for name in CONTEXT_BLOCK_TAGS:
+        open_tag = f"<{name}>"
+        if lower.startswith(open_tag):
+            return open_tag, f"</{name}>"
+    return None
+
+
+def _is_open_tag_prefix(text: str) -> bool:
+    lower = text.lower()
+    return any(f"<{name}>".startswith(lower) for name in CONTEXT_BLOCK_TAGS)
+
+
+def _partial_tag_suffix_len(text: str, tag: str) -> int:
+    """Longest suffix of ``text`` that could still grow into ``tag``."""
+    lower = text.lower()
+    for length in range(min(len(lower), len(tag) - 1), 0, -1):
+        if lower.endswith(tag[:length]):
+            return length
+    return 0
+
+
+class _ContextBlockStripper:
+    """Incremental stripper: feed text chunks, get safe text back.
+
+    Holds at most one partial tag so a tag split across stream chunks is still
+    recognised. Inside a block everything is discarded until the closing tag;
+    if the stream ends inside a block the remainder is dropped on ``flush``.
+    """
+
+    def __init__(self) -> None:
+        self._buffer = ""
+        self._inside: str | None = None
+
+    def feed(self, chunk: str) -> str:
+        if not chunk:
+            return ""
+        self._buffer += chunk
+        return self._drain()
+
+    def flush(self) -> str:
+        if self._inside is not None:
+            # Unterminated block: discard the remainder.
+            self._buffer = ""
+            self._inside = None
+            return ""
+        out, self._buffer = self._buffer, ""
+        return out
+
+    def _drain(self) -> str:
+        out: list[str] = []
+        while True:
+            if self._inside is not None:
+                index = self._buffer.lower().find(self._inside)
+                if index == -1:
+                    keep = _partial_tag_suffix_len(self._buffer, self._inside)
+                    self._buffer = self._buffer[-keep:] if keep else ""
+                    return "".join(out)
+                self._buffer = self._buffer[index + len(self._inside) :]
+                self._inside = None
+                continue
+
+            index = self._buffer.find("<")
+            if index == -1:
+                out.append(self._buffer)
+                self._buffer = ""
+                return "".join(out)
+            if index > 0:
+                out.append(self._buffer[:index])
+                self._buffer = self._buffer[index:]
+                continue
+
+            matched = _match_open_tag(self._buffer)
+            if matched is not None:
+                open_tag, close_tag = matched
+                self._buffer = self._buffer[len(open_tag) :]
+                self._inside = close_tag
+                continue
+            if _is_open_tag_prefix(self._buffer):
+                # Might still become a tag; wait for the next chunk.
+                return "".join(out)
+            out.append(self._buffer[0])
+            self._buffer = self._buffer[1:]
+
+
+def strip_context_blocks(text: str) -> str:
+    """Remove injected ``<session_state>`` / ``<recalled_context>`` blocks.
+
+    Whole blocks are dropped, including their content. An unterminated block
+    drops everything from its opening tag to the end of ``text``. Normal text
+    (including stray ``<`` characters) is returned unchanged.
+    """
+    stripper = _ContextBlockStripper()
+    return stripper.feed(text) + stripper.flush()
+
+
+def iter_without_context_blocks(chunks):
+    """Yield ``chunks`` with injected context blocks removed, incrementally.
+
+    Tags split across chunk boundaries are held back until they can be
+    recognised, so the caller never sees half a block.
+    """
+    stripper = _ContextBlockStripper()
+    for chunk in chunks:
+        cleaned = stripper.feed(chunk)
+        if cleaned:
+            yield cleaned
+    tail = stripper.flush()
+    if tail:
+        yield tail

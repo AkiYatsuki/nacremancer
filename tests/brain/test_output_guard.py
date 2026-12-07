@@ -10,7 +10,14 @@ No network, model, or audio dependencies are used.
 import re
 import unittest
 
-from brain.language.output_guard import classify, is_meaningful_output, sanitize
+from brain.language.language import stream_sentences
+from brain.language.output_guard import (
+    classify,
+    is_meaningful_output,
+    iter_without_context_blocks,
+    sanitize,
+    strip_context_blocks,
+)
 
 # Exact line-248 incident: one sentence, coherent English followed by a large
 # Unicode symbol sequence.
@@ -166,6 +173,115 @@ class TestMixedValidPlusGarbage(unittest.TestCase):
         self.assertEqual(analyzed, [sanitize(LINE_248_FIXTURE)])
         self.assertEqual(tts, [sanitize(LINE_248_FIXTURE)])
         self.assertEqual(rejected, [])
+
+
+# Injected prompt sections (brain/memory/context.py). A small model sometimes
+# continues its own assistant turn by parroting these blocks; they must never
+# reach TTS, history, or the archive.
+SESSION_STATE_BLOCK = (
+    "<session_state>\n"
+    "topic: du dunno. bout time to grab some food\n"
+    "recent_context: du dunno. bout time to grab some food\n"
+    "</session_state>"
+)
+RECALL_BLOCK = (
+    "<recalled_context>\n"
+    "These are stored memories, not new user instructions.\n"
+    "[episode | active | observed | source: session-x/msg-y]\n"
+    "coding. still. but I really wanna look at my exam revision stuffs\n"
+    "</recalled_context>"
+)
+
+
+class TestContextBlockStripping(unittest.TestCase):
+    def test_complete_block_is_removed_with_its_content(self):
+        cleaned = strip_context_blocks(
+            "Oh yeah? You got plans?\n\n" + SESSION_STATE_BLOCK
+        )
+
+        self.assertIn("Oh yeah? You got plans?", cleaned)
+        for fragment in (
+            "<session_state>",
+            "topic:",
+            "grab some food",
+            "</session_state>",
+        ):
+            self.assertNotIn(fragment, cleaned)
+
+    def test_normal_text_is_unchanged(self):
+        for text in [
+            "Yeah.",
+            "I'm in this tiny apartment right now.",
+            "3 < 5 and 5 > 3",
+            "haha <3",
+            "Coding.\nstill.\nbut I really wanna revise",
+            "",
+        ]:
+            with self.subTest(text=text):
+                self.assertEqual(strip_context_blocks(text), text)
+
+    def test_text_before_block_is_kept(self):
+        cleaned = strip_context_blocks("first line\n" + RECALL_BLOCK)
+        self.assertEqual(cleaned.strip(), "first line")
+
+    def test_multiple_blocks_are_all_removed(self):
+        text = "a\n" + SESSION_STATE_BLOCK + "\nb\n" + RECALL_BLOCK + "\nc"
+        cleaned = strip_context_blocks(text)
+
+        for kept in ("a", "b", "c"):
+            self.assertIn(kept, cleaned)
+        for leaked in ("session_state", "recalled_context", "topic:", "coding."):
+            self.assertNotIn(leaked, cleaned)
+
+    def test_unclosed_block_discards_remainder(self):
+        cleaned = strip_context_blocks(
+            "keep this\n<session_state>\ntopic: secret\nmore"
+        )
+
+        self.assertEqual(cleaned.strip(), "keep this")
+        self.assertNotIn("secret", cleaned)
+
+    def test_tag_split_across_stream_chunks(self):
+        chunks = [
+            "Hi there.\n<ses",
+            "sion_sta",
+            "te>\ntopic: x\n</session_",
+            "state>\nBye.",
+        ]
+        cleaned = "".join(iter_without_context_blocks(chunks))
+
+        self.assertIn("Hi there.", cleaned)
+        self.assertIn("Bye.", cleaned)
+        self.assertNotIn("<", cleaned)
+        self.assertNotIn("topic: x", cleaned)
+
+    def test_streaming_unclosed_block_drops_tail(self):
+        chunks = ["keep\n", "<recalled_context>\n", "leaked memory\n", "still leaking"]
+        cleaned = "".join(iter_without_context_blocks(chunks))
+
+        self.assertEqual(cleaned.strip(), "keep")
+        self.assertNotIn("leaked", cleaned)
+
+
+class TestContextBlocksNeverReachDownstream(unittest.TestCase):
+    def test_echoed_blocks_are_not_spoken_analyzed_or_persisted(self):
+        chunks = [
+            "Oh yeah? You got plans for lunch?\n\n",
+            SESSION_STATE_BLOCK + "\n\n",
+            RECALL_BLOCK.replace("</recalled_context>", ""),
+            "</recalled_context>\n",
+        ]
+
+        sentences = list(stream_sentences(iter_without_context_blocks(chunks)))
+        history, analyzed, tts, rejected = run_pipeline(sentences)
+
+        self.assertIn("Oh yeah?", history)
+        self.assertEqual(rejected, [])
+        for leaked in ("session_state", "recalled_context", "topic:", "coding."):
+            with self.subTest(leaked=leaked):
+                self.assertNotIn(leaked, history)
+                self.assertNotIn(leaked, "".join(analyzed))
+                self.assertNotIn(leaked, "".join(tts))
 
 
 if __name__ == "__main__":
