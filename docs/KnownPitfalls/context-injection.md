@@ -53,6 +53,16 @@ first `assistant` turn (`_first_assistant_index`), fuse the block into it, and
 **skip injection when there is no assistant slot** (e.g. the very first user
 turn). Never touch `messages[0]` (the persona seed, §1).
 
+**Opening turn (issue #33)**: because there is no assistant slot, the opening
+greeting gets **no** relationship context, and the model tends to narrate a
+scene or invent a shared past when told to open. Do not fix this by pushing the
+no-record block into the seed tail: measured at `temperature=0.8`, that made
+narration **worse** (the relationship wording primed a meeting story). The fix
+is the persona seed's `Output format (always)` section — speak only the words
+Ani says, no asterisks, no scene, no invented past — plus a concrete example of
+the acceptable shape. Re-measure with `scripts/eval_fresh_opening.py`, which
+builds the real opening prompt via `session.opening.build_opening_seed`.
+
 **Cost**: a transient block still forces the carrier turn and the tokens after
 it to re-prefill once per turn; keeping it on the earliest turn bounds that cost
 to a flat ~0.17 s instead of a full trailing re-prefill.

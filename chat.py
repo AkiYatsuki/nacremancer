@@ -5,7 +5,6 @@ import threading
 import time
 import uuid
 from datetime import datetime
-from pathlib import Path
 
 import ollama
 from fishaudio import FishAudio, WebSocketOptions
@@ -26,6 +25,7 @@ from relationship.render import (
     relationship_context,
     run_session_boundary,
 )
+from session.opening import build_opening_seed, load_persona
 from session.session import Session
 from timing import ENABLED as TIMING
 from timing import stamp as _stamp
@@ -37,9 +37,7 @@ from voice.fish_audio.tag_formatting import tag_formatting
 
 logger = logging.getLogger(__name__)
 
-ani_persona = (Path(__file__).parent / "persona" / "persona.md").read_text(
-    encoding="utf-8"
-)
+ani_persona = load_persona()
 
 # analyze() 需要一个场景描述来判定情绪；这里给一句最小的情境。
 SCENE = "You are Ani, a 22-year-old goth woman, talking with the user"
@@ -60,13 +58,7 @@ else:
 # 每轮都要把整段 prompt（persona + 历史）重新 prefill（~6-12s）。
 # 把 persona 并进第一条 user，前缀就稳定了，后续轮只算新增（~0.2s）。
 session = Session(
-    seed=(
-        ani_persona
-        + "\n\n[Runtime Event: USER_CONNECTED]\n"
-        + f"It is now {now:%H:%M}, {period}.\n"
-        "The user has connected. "
-        "Initiate a natural conversation."
-    ),
+    seed=build_opening_seed(ani_persona, now=now, period=period),
     scene_description=SCENE,
 )
 
