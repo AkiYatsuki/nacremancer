@@ -45,10 +45,15 @@ def append_user(messages: list[dict], text: str) -> None:
     the user's; merge the new input into it (newline-separated) rather than
     emitting two consecutive user messages. The original user text is retained.
 
-    ``messages[0]`` is the persona seed (role ``user``) and is never merged
-    into: the first real user input always becomes a separate message.
+    This also covers the seed when the *opening* reply was empty: with no
+    assistant turn after ``messages[0]``, appending a separate user message
+    would produce two consecutive ``user`` roles and the chat template rejects
+    the request with a 400. Merging keeps alternation valid. In the normal case
+    (an assistant greeting exists) the seed is followed by that assistant turn,
+    so the first real user input still becomes a separate message and the seed
+    stays byte-for-byte stable.
     """
-    if len(messages) > 1 and messages[-1]["role"] == "user":
+    if messages and messages[-1]["role"] == "user":
         messages[-1] = {
             "role": "user",
             "content": f"{messages[-1]['content']}\n{text}",

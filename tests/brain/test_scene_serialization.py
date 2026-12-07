@@ -35,6 +35,9 @@ class TestSceneSerialization(unittest.TestCase):
         session = Session(
             "seed", scene_description="late night at home", clock=lambda: DAY
         )
+        # A greeted session always has an opening assistant turn before the
+        # first real user input.
+        session.add_assistant("hi")
         session.add_user("hello")
         session.add_assistant("hey")
 

@@ -59,28 +59,44 @@ class TestEmptyAssistantTurn(unittest.TestCase):
 
 
 class TestPersonaSeedProtection(unittest.TestCase):
-    """The persona seed (messages[0], role user) must never be modified."""
+    """The persona seed stays a stable prefix in the normal (greeted) session."""
 
     def test_first_user_input_creates_separate_message(self):
-        messages = [dict(SEED)]
+        # Normal case: the opening greeting left an assistant turn after the seed.
+        messages = [dict(SEED), {"role": "assistant", "content": "hi"}]
         original = dict(messages[0])
 
         append_user(messages, "hello Ani")
 
-        self.assertEqual(len(messages), 2)
+        self.assertEqual(len(messages), 3)
         self.assertEqual(messages[0], original)
         self.assertEqual(messages[0]["content"], SEED["content"])
-        self.assertEqual(messages[1]["role"], "user")
-        self.assertEqual(messages[1]["content"], "hello Ani")
+        self.assertEqual(messages[2]["role"], "user")
+        self.assertEqual(messages[2]["content"], "hello Ani")
 
     def test_seed_is_byte_for_byte_unchanged(self):
         seed_content = "persona seed\nwith multiple lines\n" + "x" * 50
-        messages = [{"role": "user", "content": seed_content}]
+        messages = [
+            {"role": "user", "content": seed_content},
+            {"role": "assistant", "content": "hi"},
+        ]
 
         append_user(messages, "first input")
 
         self.assertEqual(messages[0]["content"], seed_content)
         self.assertNotIn("first input", messages[0]["content"])
+
+    def test_empty_opening_merges_first_input_into_seed(self):
+        # Degenerate case: the opening reply was empty, so no assistant turn was
+        # appended. A separate user message would be two users in a row and the
+        # chat template would reject it (400), so the input must merge.
+        messages = [dict(SEED)]
+
+        append_user(messages, "hello Ani")
+
+        self.assertEqual(roles(messages), ["user"])
+        self.assertIn("hello Ani", messages[-1]["content"])
+        self.assertIn(SEED["content"], messages[-1]["content"])
 
     def test_trim_history_never_modifies_seed(self):
         messages = [dict(SEED)]

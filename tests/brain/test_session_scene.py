@@ -24,6 +24,9 @@ class TestScene(unittest.TestCase):
 
     def test_context_is_objective_time_and_turn_count(self):
         s = Session("seed", clock=lambda: DAY)
+        # A greeted session always has an opening assistant turn before the
+        # first real user input.
+        s.add_assistant("hi")
         s.add_user("hello")
         s.add_assistant("hey")
         s.add_user("how are you")
