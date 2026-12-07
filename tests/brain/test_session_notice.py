@@ -9,7 +9,9 @@ import unittest
 from brain.system_one.notice import (
     Context,
     SessionState,
+    SystemOneScoreGate,
     build_scene_prompt,
+    notice,
     parse_scene_proposal,
 )
 from session.session import Session
@@ -51,6 +53,11 @@ class ParseSceneProposalTest(unittest.TestCase):
         self.assertIsNone(parse_scene_proposal('{"scene": null}'))
         self.assertIsNone(parse_scene_proposal('{"scene": "   "}'))
 
+    def test_update_false_abstains_even_with_scene(self):
+        self.assertIsNone(
+            parse_scene_proposal('{"update": false, "scene": "At a cafe."}')
+        )
+
     def test_invalid_json_returns_none(self):
         self.assertIsNone(parse_scene_proposal("not json"))
         self.assertIsNone(parse_scene_proposal("[1, 2]"))
@@ -66,6 +73,98 @@ class BuildScenePromptTest(unittest.TestCase):
         )
         self.assertIn("Current scene: Ani talking with the user", prompt)
         self.assertIn("User: my friend just joined", prompt)
+
+
+class _StubState:
+    def __init__(self, name: str, criteria=("c0", "c1"), threshold: float = 1.85):
+        self.name = name
+        self.criteria = criteria
+        self.threshold = threshold
+        self.updated = False
+
+    def update(self, context) -> None:
+        self.updated = True
+
+
+class _FakeSystemOne:
+    def __init__(self, scores: dict[str, float]) -> None:
+        self.scores = scores
+        self.calls: list[dict] = []
+
+    def __call__(self, **kwargs):
+        from types import SimpleNamespace
+
+        from ollama._types import SystemOneScoreAnswer
+
+        self.calls.append(kwargs)
+        answers = {
+            name: SystemOneScoreAnswer(
+                type="score", score=score, legend={}, probabilities={}, confidence=1.0
+            )
+            for name, score in self.scores.items()
+        }
+        return SimpleNamespace(answers=answers)
+
+
+class _FixedGate:
+    def __init__(self, decisions: dict[str, bool]) -> None:
+        self.decisions = decisions
+        self.calls = 0
+
+    def decide(self, context, states):
+        self.calls += 1
+        return self.decisions
+
+
+class BatchingGateTest(unittest.TestCase):
+    def test_all_states_share_one_systemone_call(self):
+        fake = _FakeSystemOne({"a": 3.0, "b": 1.0})
+        gate = SystemOneScoreGate(systemone_fn=fake)
+        a, b = _StubState("a"), _StubState("b")
+
+        decisions = gate.decide(Context(scene="s", dialogue={"User": "hi"}), [a, b])
+
+        self.assertEqual(decisions, {"a": True, "b": False})
+        self.assertEqual(len(fake.calls), 1)  # N states -> 1 call
+        self.assertEqual(set(fake.calls[0]["questions"]), {"a", "b"})
+
+    def test_notice_updates_only_selected_states_via_injected_gate(self):
+        gate = _FixedGate({"a": True, "b": False})
+        a, b = _StubState("a"), _StubState("b")
+
+        notice(Context(scene="s", dialogue={"User": "hi"}), states=[a, b], gate=gate)
+
+        self.assertTrue(a.updated)
+        self.assertFalse(b.updated)
+        self.assertEqual(gate.calls, 1)  # one batched decision for all states
+
+    def test_self_gating_state_bypasses_the_batched_gate(self):
+        class _SelfState(_StubState):
+            self_gating = True
+
+        gate = _FixedGate({})
+        state = _SelfState("s")
+
+        notice(Context(scene="s", dialogue={"User": "hi"}), states=[state], gate=gate)
+
+        self.assertTrue(state.updated)  # runs unconditionally, decides itself
+        self.assertEqual(gate.calls, 0)  # not sent through the score gate
+
+
+class ThresholdWiringTest(unittest.TestCase):
+    def test_session_uses_its_own_threshold(self):
+        from brain.system_one.notice import (
+            MEMORY_SCORE_THRESHOLD,
+            SESSION_SCORE_THRESHOLD,
+            MemoryState,
+            SessionState,
+        )
+
+        # Session was calibrated separately: reusing memory's threshold tanked
+        # recall, so the two must not share a constant.
+        self.assertEqual(SessionState.threshold, SESSION_SCORE_THRESHOLD)
+        self.assertEqual(MemoryState.threshold, MEMORY_SCORE_THRESHOLD)
+        self.assertNotEqual(SESSION_SCORE_THRESHOLD, MEMORY_SCORE_THRESHOLD)
 
 
 class SessionStateUpdateTest(unittest.TestCase):

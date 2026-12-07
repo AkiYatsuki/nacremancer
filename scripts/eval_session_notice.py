@@ -1,0 +1,371 @@
+"""Evaluate the notice gate that decides whether the session *scene* changed.
+
+The companion cycle asks a System One score question (0-4) before
+``SessionState.update`` rewrites the scene snapshot. This script pins that
+decision against a small labelled set of dialogues and reports precision /
+recall so we can check whether the shared ``STATE_SCORE_THRESHOLD`` (tuned for
+memory) also serves the session state, or whether session needs its own
+threshold.
+
+It reuses ``build_score_question`` from the runtime, so the prompt here cannot
+drift from the one ``notice`` actually sends.
+
+Run from the repo root::
+
+    python scripts/eval_session_notice.py
+    python scripts/eval_session_notice.py --runs 3 --sweep
+    python scripts/eval_session_notice.py --show-samples
+
+The script is strictly diagnostic: it only scores, never writes to ``data/``.
+"""
+
+from __future__ import annotations
+
+import argparse
+import statistics
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from ollama import SystemOneScoreAnswer, systemone  # noqa: E402
+
+from brain.system_one.notice import (  # noqa: E402
+    SESSION_SCORE_THRESHOLD,
+    SessionState,
+    build_score_question,
+)
+from config.models import SYSTEM_ONE_MODEL  # noqa: E402
+
+SCENE = "Ani, a 22-year-old goth woman, talking with the user late at night."
+
+# expected=True means the scene should be rewritten. Categories are only for
+# reading the report; the metric treats every row as a binary decision.
+SAMPLES = [
+    # -- scene should change ----------------------------------------------
+    {
+        "id": "third_person_join",
+        "expected": True,
+        "category": "participant",
+        "dialogue": {
+            "User": "oh, my friend Ken just showed up",
+            "Ani": "hi Ken!",
+        },
+    },
+    {
+        "id": "third_person_leave",
+        "expected": True,
+        "category": "participant",
+        "dialogue": {"User": "Ken just left", "Ani": "just us now."},
+    },
+    {
+        "id": "mom_joins",
+        "expected": True,
+        "category": "participant",
+        "dialogue": {"User": "my mom is here too", "Ani": "hi mom."},
+    },
+    {
+        "id": "move_kitchen",
+        "expected": True,
+        "category": "place",
+        "dialogue": {"User": "let's move to the kitchen", "Ani": "okay, coming."},
+    },
+    {
+        "id": "at_cafe",
+        "expected": True,
+        "category": "place",
+        "dialogue": {"User": "we're at the cafe now, it's loud", "Ani": "cozy?"},
+    },
+    {
+        "id": "bedroom",
+        "expected": True,
+        "category": "place",
+        "dialogue": {"User": "I'm in bed now", "Ani": "comfy?"},
+    },
+    {
+        "id": "outside_walk",
+        "expected": True,
+        "category": "place",
+        "dialogue": {"User": "I'm going for a walk", "Ani": "take me along."},
+    },
+    {
+        "id": "start_debugging",
+        "expected": True,
+        "category": "task",
+        "dialogue": {
+            "User": "alright, let's start debugging the parser",
+            "Ani": "let's do it.",
+        },
+    },
+    {
+        "id": "play_chess",
+        "expected": True,
+        "category": "task",
+        "dialogue": {"User": "want to play a round of chess?", "Ani": "you're on."},
+    },
+    {
+        "id": "movie_start",
+        "expected": True,
+        "category": "task",
+        "dialogue": {"User": "okay, the movie's starting", "Ani": "shh, I'm watching."},
+    },
+    {
+        "id": "back_to_compiler",
+        "expected": True,
+        "category": "task",
+        "dialogue": {
+            "User": "okay, let's work on the compiler again",
+            "Ani": "back to it.",
+        },
+    },
+    {
+        "id": "studying",
+        "expected": True,
+        "category": "task",
+        "dialogue": {
+            "User": "switching to studying for my exam now",
+            "Ani": "good luck.",
+        },
+    },
+    {
+        "id": "cooking",
+        "expected": True,
+        "category": "activity",
+        "dialogue": {
+            "User": "give me a sec, I'm cooking dinner",
+            "Ani": "smells good from here.",
+        },
+    },
+    {
+        "id": "off_work",
+        "expected": True,
+        "category": "activity",
+        "dialogue": {
+            "User": "just got off work, heading home",
+            "Ani": "long day?",
+        },
+    },
+    {
+        "id": "meeting_starts",
+        "expected": True,
+        "category": "activity",
+        "dialogue": {"User": "my meeting just started, brb", "Ani": "go, I'll wait."},
+    },
+    {
+        "id": "lights_off",
+        "expected": True,
+        "category": "activity",
+        "dialogue": {"User": "okay, lights off now", "Ani": "sleep well."},
+    },
+    # -- scene should stay the same ---------------------------------------
+    {
+        "id": "greeting",
+        "expected": False,
+        "category": "smalltalk",
+        "dialogue": {"User": "hey", "Ani": "Hey, how's it going?"},
+    },
+    {
+        "id": "filler",
+        "expected": False,
+        "category": "smalltalk",
+        "dialogue": {"User": "haha yeah", "Ani": "right?"},
+    },
+    {
+        "id": "mood_now",
+        "expected": False,
+        "category": "ephemeral",
+        "dialogue": {"User": "im sleepy", "Ani": "go sleep then."},
+    },
+    {
+        "id": "weather",
+        "expected": False,
+        "category": "smalltalk",
+        "dialogue": {"User": "what's the weather?", "Ani": "I don't know."},
+    },
+    {
+        "id": "compliment",
+        "expected": False,
+        "category": "smalltalk",
+        "dialogue": {"User": "your voice is nice", "Ani": "thank you."},
+    },
+    {
+        "id": "tease",
+        "expected": False,
+        "category": "smalltalk",
+        "dialogue": {"User": "you're such a nerd lol", "Ani": "proudly."},
+    },
+    {
+        "id": "ack",
+        "expected": False,
+        "category": "smalltalk",
+        "dialogue": {"User": "ok cool", "Ani": "yeah."},
+    },
+    {
+        "id": "question_ani",
+        "expected": False,
+        "category": "smalltalk",
+        "dialogue": {"User": "do you like movies?", "Ani": "some of them, sure."},
+    },
+    {
+        "id": "rhetorical",
+        "expected": False,
+        "category": "smalltalk",
+        "dialogue": {
+            "User": "why is everything so annoying today?",
+            "Ani": "rough day?",
+        },
+    },
+    {
+        "id": "brb",
+        "expected": False,
+        "category": "ephemeral",
+        "dialogue": {"User": "brb", "Ani": "I'll be here."},
+    },
+    {
+        "id": "back",
+        "expected": False,
+        "category": "ephemeral",
+        "dialogue": {"User": "im back", "Ani": "welcome back."},
+    },
+    {
+        "id": "laugh",
+        "expected": False,
+        "category": "smalltalk",
+        "dialogue": {"User": "lmao", "Ani": "glad you liked it."},
+    },
+    {
+        "id": "clock",
+        "expected": False,
+        "category": "smalltalk",
+        "dialogue": {"User": "what time is it?", "Ani": "late. very late."},
+    },
+    {
+        "id": "goodnight",
+        "expected": False,
+        "category": "smalltalk",
+        "dialogue": {"User": "goodnight Ani", "Ani": "goodnight, sleep well."},
+    },
+    {
+        "id": "agree",
+        "expected": False,
+        "category": "smalltalk",
+        "dialogue": {"User": "sounds good", "Ani": "great."},
+    },
+    {
+        "id": "same_activity",
+        "expected": False,
+        "category": "continuation",
+        "dialogue": {
+            "User": "this boss is really hard",
+            "Ani": "try dodging left.",
+        },
+    },
+]
+
+
+def _score(dialogue: dict[str, str], model: str, *, runs: int) -> float:
+    scores: list[float] = []
+    for _ in range(runs):
+        response = systemone(
+            model=model,
+            state={"scene": SCENE, "context": {}, "current_dialogue": dialogue},
+            questions={
+                "session": build_score_question(
+                    SessionState.name, SessionState.criteria
+                )
+            },
+        )
+        answer = response.answers["session"]
+        if not isinstance(answer, SystemOneScoreAnswer):
+            raise TypeError("expected a score answer for session")
+        scores.append(answer.score)
+    return statistics.mean(scores)
+
+
+def _metrics(rows: list[dict], threshold: float) -> dict[str, float]:
+    tp = sum(1 for r in rows if r["expected"] and r["score"] >= threshold)
+    fp = sum(1 for r in rows if not r["expected"] and r["score"] >= threshold)
+    fn = sum(1 for r in rows if r["expected"] and r["score"] < threshold)
+    tn = sum(1 for r in rows if not r["expected"] and r["score"] < threshold)
+    precision = tp / (tp + fp) if tp + fp else 0.0
+    recall = tp / (tp + fn) if tp + fn else 0.0
+    f1 = 2 * precision * recall / (precision + recall) if precision + recall else 0.0
+    accuracy = (tp + tn) / len(rows) if rows else 0.0
+    return {
+        "tp": tp,
+        "fp": fp,
+        "fn": fn,
+        "tn": tn,
+        "precision": precision,
+        "recall": recall,
+        "f1": f1,
+        "accuracy": accuracy,
+    }
+
+
+def _report(rows: list[dict], threshold: float, show_samples: bool) -> None:
+    print(f"\n=== session gate @ threshold {threshold:.2f} ===")
+    m = _metrics(rows, threshold)
+    print(
+        f"TP={m['tp']} FP={m['fp']} FN={m['fn']} TN={m['tn']} | "
+        f"precision={m['precision']:.2f} recall={m['recall']:.2f} "
+        f"f1={m['f1']:.2f} accuracy={m['accuracy']:.2f}"
+    )
+
+    if not show_samples:
+        return
+    print(f"\n{'id':<16}{'score':>7}  {'expected':<9}{'pass':<6}category")
+    for row in sorted(rows, key=lambda r: r["score"]):
+        passed = row["score"] >= threshold
+        flag = "" if passed == row["expected"] else "  <-- MISS"
+        print(
+            f"{row['id']:<16}{row['score']:>7.3f}  "
+            f"{str(row['expected']):<9}{str(passed):<6}{row['category']}{flag}"
+        )
+
+
+def _sweep(rows: list[dict]) -> None:
+    print("\n=== threshold sweep (best F1 first) ===")
+    candidates = [round(0.5 + 0.05 * i, 2) for i in range(61)]
+    scored = [(threshold, _metrics(rows, threshold)) for threshold in candidates]
+    scored.sort(key=lambda item: (item[1]["f1"], item[1]["accuracy"]), reverse=True)
+    print(f"{'thresh':>7} {'prec':>6} {'recall':>7} {'f1':>6} {'acc':>6}  tp/fp/fn/tn")
+    for threshold, m in scored[:10]:
+        print(
+            f"{threshold:>7.2f} {m['precision']:>6.2f} {m['recall']:>7.2f} "
+            f"{m['f1']:>6.2f} {m['accuracy']:>6.2f}  "
+            f"{m['tp']}/{m['fp']}/{m['fn']}/{m['tn']}"
+        )
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--model", default=SYSTEM_ONE_MODEL)
+    parser.add_argument(
+        "--runs", type=int, default=1, help="systemone calls per sample"
+    )
+    parser.add_argument("--threshold", type=float, default=SESSION_SCORE_THRESHOLD)
+    parser.add_argument("--sweep", action="store_true", help="sweep thresholds")
+    parser.add_argument("--show-samples", action="store_true")
+    args = parser.parse_args()
+
+    rows: list[dict] = []
+    for sample in SAMPLES:
+        score = _score(sample["dialogue"], args.model, runs=args.runs)
+        rows.append({**sample, "score": score})
+
+    _report(rows, args.threshold, args.show_samples)
+    if args.sweep:
+        _sweep(rows)
+
+    print("\nBy category:")
+    categories: dict[str, list[dict]] = {}
+    for row in rows:
+        categories.setdefault(row["category"], []).append(row)
+    for category, items in sorted(categories.items()):
+        mean = statistics.mean(item["score"] for item in items)
+        print(f"  {category:<14} n={len(items):<3} mean_score={mean:.3f}")
+
+
+if __name__ == "__main__":
+    main()
