@@ -1,9 +1,19 @@
 """A conversation session: owns the running message history and its invariants.
 
 ``session`` is the single owner of "what the user said and what Ani said"
-(see ``SESSION.md``). It wraps the pure helpers in ``session.history`` with the
-state a conversation actually needs, so callers (chat loop, memory summarizer)
-read and grow one object instead of juggling a bare ``messages`` list.
+(see ``SESSION.md``). It keeps **two** views of the same conversation:
+
+- ``messages`` — the LLM context window. Grows append-only between trims and is
+  batch-trimmed at a high-water mark (``session.history``). This is what
+  ``chat.py`` feeds to the model; its shape is cache-sensitive (see
+  ``docs/KnownPitfalls/prefix-cache-and-window.md``).
+- ``transcript`` — the full append-only record of every turn (seed included).
+  Never trimmed, so memory extraction and the relationship extractor can read
+  the whole conversation. Released wholesale with :meth:`Session.reset` at a
+  session boundary instead of living until process exit.
+
+Splitting them means the window can stay small (cheap prompts) while the record
+survives, and the record can be released without disturbing prompt shape.
 
 Memory summarization reads from a session; sessions never depend on memory, so
 the data flows ``session -> memory``.
@@ -19,11 +29,13 @@ HIGH_WATER_MESSAGES = MAX_HISTORY_MESSAGES + 6
 
 
 class Session:
-    """Holds the message list plus the append/trim rules that keep it valid.
+    """Holds the message lists plus the append/trim rules that keep them valid.
 
     ``messages[0]`` is the persona/user seed and is preserved untouched by
     trimming. Empty assistant replies are not appended, and consecutive user
-    turns are merged, so role alternation holds at every point.
+    turns are merged, so role alternation holds at every point. Both the
+    window (``messages``) and the full record (``transcript``) receive every
+    turn; only the window is ever trimmed.
     """
 
     def __init__(
@@ -31,14 +43,18 @@ class Session:
         seed: str | None = None,
         *,
         scene_description: str = "",
+        who: str | None = None,
         clock=datetime.now,
         max_messages: int = MAX_HISTORY_MESSAGES,
         high_water: int = HIGH_WATER_MESSAGES,
     ) -> None:
         self.messages: list[dict] = []
+        self._transcript: list[dict] = []
         if seed:
             self.messages.append({"role": "user", "content": seed})
+            self._transcript.append({"role": "user", "content": seed})
         self._scene_description = scene_description
+        self._who = who
         self._clock = clock
         self._max = max_messages
         self._high_water = high_water
@@ -49,37 +65,63 @@ class Session:
     def seed(self) -> dict:
         return self.messages[0]
 
+    @property
+    def transcript(self) -> list[dict]:
+        """The full append-only record, seed included. A copy: callers must not
+        mutate it. Never trimmed; use :meth:`reset` to release it."""
+        return list(self._transcript)
+
     def scene(self) -> SceneContext:
         """Objective snapshot for System One's ``feel.analyze``.
 
         Only facts about the situation (description, wall-clock time, how many
         exchanges have happened). No emotion, no persona, no history window.
+        ``turns`` counts every user input in the full record, so it does not
+        shrink when the window trims.
         """
-        turns = sum(1 for m in self.messages[1:] if m["role"] == "user")
+        turns = sum(1 for m in self._transcript[1:] if m["role"] == "user")
         return SceneContext(
             description=self._scene_description,
+            who=self._who,
             context={"time": self._clock().isoformat(), "turns": turns},
         )
 
     def context(self, rounds: int = 3) -> list[dict]:
-        """Last ``rounds`` user/assistant exchanges, seed excluded.
+        """Last ``rounds`` user/assistant exchanges as a read-only slice.
 
-        A round is a user turn plus the assistant reply that follows it.
+        This is the display / memory / scene view from ``SESSION.md`` — **not**
+        the LLM prompt. The prompt is ``messages`` (the growing, cache-safe
+        window). Reads from the full transcript so it is not bounded by trim.
         """
-        tail = self.messages[1:]
+        tail = self._transcript[1:]
         return tail[-(rounds * 2) :]
 
     # -- writes ------------------------------------------------------------
 
     def add_user(self, text: str) -> None:
         append_user(self.messages, text)
+        append_user(self._transcript, text)
 
     def add_assistant(self, reply: str) -> None:
         # 空回复不能入历史：会让角色交替断裂（user,user / 空 assistant），
         # 直接导致下一轮 400 或模型"像新会话"。
-        if reply.strip():
-            self.messages.append({"role": "assistant", "content": reply})
+        if not reply.strip():
+            return
+        message = {"role": "assistant", "content": reply}
+        self.messages.append(message)
+        self._transcript.append(dict(message))
 
     def trim(self) -> None:
-        """Exceed the high-water mark, batch-trim back to the low-water size."""
+        """Trim the LLM window only. Exceeds the high-water mark, batch-trims
+        back to the low-water size. The transcript is untouched."""
         self.messages = maybe_trim_history(self.messages, self._max, self._high_water)
+
+    def reset(self) -> None:
+        """Drop the whole conversation (window **and** full record).
+
+        This is the hook that lets history be released at a session boundary
+        instead of living until process exit. Callers that keep talking should
+        re-seed (construct a new ``Session`` or ``add_user`` again).
+        """
+        self.messages.clear()
+        self._transcript.clear()

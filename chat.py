@@ -1,4 +1,5 @@
 import logging
+import os
 import queue
 import re
 import threading
@@ -9,13 +10,17 @@ import ollama
 from fishaudio import FishAudio, WebSocketOptions
 
 from brain.language.language import stream_sentences
-from brain.language.llm import MODEL as CHAT_MODEL
 from brain.language.llm import stream_tokens
-from brain.language.output_guard import classify, sanitize
+from brain.language.output_guard import (
+    classify,
+    iter_without_context_blocks,
+    sanitize,
+)
 from brain.memory import Memory
 from brain.memory.context import inject_recall
 from brain.relationship_extractor import conversation_snippet, update_relationship
 from brain.system_one.feel import analyze
+from config.models import LLM as CHAT_MODEL
 from relationship import Relationship
 from relationship.render import (
     ensure_identity,
@@ -25,6 +30,7 @@ from relationship.render import (
     run_session_boundary,
 )
 from session.opening import build_opening_seed, load_persona
+from session.scene import SceneContext
 from session.session import Session
 from timing import ENABLED as TIMING
 from timing import stamp as _stamp
@@ -35,6 +41,11 @@ from voice.fish_audio.tag_formatting import tag_formatting
 # 时间线输出由 timing.py 统一控制：默认静默，export ANI_TIMING=1 打开。
 
 logger = logging.getLogger(__name__)
+
+# A TTS session can end while text is still queued (the SDK's auto-flush path
+# may finish a session after the first sentence, or the ws can drop after
+# audio started). Reopen a session and keep reading the same queue.
+MAX_TTS_RESUMES = 4
 
 ani_persona = load_persona()
 
@@ -56,10 +67,6 @@ else:
 # 【最后一条】user 消息里，导致每轮的 prompt 前缀都不同、prefix cache 全废，
 # 每轮都要把整段 prompt（persona + 历史）重新 prefill（~6-12s）。
 # 把 persona 并进第一条 user，前缀就稳定了，后续轮只算新增（~0.2s）。
-session = Session(
-    seed=build_opening_seed(ani_persona, now=now, period=period),
-    scene_description=SCENE,
-)
 
 # Memory is best-effort: chat keeps working if the store is unavailable.
 # Writes are driven by the companion cycle; chat only reads on each turn.
@@ -75,6 +82,12 @@ except Exception:  # memory is best-effort
 OWNER_SUBJECT_ID = "subj_ani"
 USER_SUBJECT_ID = "subj_user"
 USER_CHANNEL_ALIAS = "local"
+
+session = Session(
+    seed=build_opening_seed(ani_persona, now=now, period=period),
+    scene_description=SCENE,
+    who=USER_SUBJECT_ID,
+)
 
 try:
     relationship = Relationship()
@@ -151,7 +164,7 @@ ollama.chat(
 )
 
 
-def speak(msgs, scene) -> str:
+def speak(msgs, scene: SceneContext) -> str:
     """三段解耦的流水线，各段用队列缓冲，互不阻塞。
 
     1. 生成 + 打 tag  -> text_q   （tag 后的句子就是缓冲）
@@ -162,6 +175,7 @@ def speak(msgs, scene) -> str:
     """
     text_q: queue.Queue[str | None] = queue.Queue()
     audio_q: queue.Queue[bytes | None] = queue.Queue()
+    producer_done = threading.Event()
     texts: list[str] = []
     t0 = time.perf_counter()
 
@@ -173,7 +187,9 @@ def speak(msgs, scene) -> str:
         first_analyze = True
 
         try:
-            for sentence in stream_sentences(stream_tokens(msgs)):
+            for sentence in stream_sentences(
+                iter_without_context_blocks(stream_tokens(msgs))
+            ):
                 # 1. Rocinante 生成出第一句完整句子
                 if first_sentence:
                     stamp("first_sentence_ready")
@@ -215,7 +231,7 @@ def speak(msgs, scene) -> str:
                 # 2. Kev 开始分析第一句
                 analyze_start = time.perf_counter()
 
-                feeling = analyze(scene=scene, utterance=clean_said)
+                feeling = analyze(scene=scene.description, utterance=clean_said)
 
                 # 3. Kev 完成第一次分析
                 if first_analyze:
@@ -229,6 +245,10 @@ def speak(msgs, scene) -> str:
                 text_q.put(tag_formatting(feeling=feeling, text=clean_said))
 
         finally:
+            # Set before the sentinel: a consumer that has read ``None`` must
+            # never observe producer_done unset (that would trigger a pointless
+            # resume whose iterator then blocks forever).
+            producer_done.set()
             text_q.put(None)
 
     def synthesize() -> None:
@@ -247,26 +267,59 @@ def speak(msgs, scene) -> str:
         stamp("session_started")
         chunks = 0
         first_audio = True
+        resumes = 0
         try:
-            for audio in stream_with_retry(
-                client,
-                texts_iter,
-                reference_id=REFERENCE_ID,
-                model=TTS_MODEL,
-                latency="balanced",
-                ws_options=WebSocketOptions(
-                    keepalive_ping_interval_seconds=15,
-                    keepalive_ping_timeout_seconds=30,
-                ),
-            ):
-                if first_audio:
-                    stamp("first_audio")
-                    first_audio = False
-                chunks += 1
-                audio_q.put(audio)
-        except Exception as exc:
-            stamp(f"ws_closed: {type(exc).__name__}: {exc}")
-            raise
+            while True:
+                try:
+                    for audio in stream_with_retry(
+                        client,
+                        texts_iter,
+                        reference_id=REFERENCE_ID,
+                        model=TTS_MODEL,
+                        latency="balanced",
+                        # One continuous mp3 for the whole reply. Since SDK
+                        # 1.11 the default auto_flush sends a FlushEvent per
+                        # sentence, so the server emits a separate mp3 segment
+                        # per sentence; a single ffplay stops at the first
+                        # segment's end marker and the rest is silent. Off, the
+                        # server streams one mp3 across sentences (1.4.0
+                        # behaviour).
+                        auto_flush=False,
+                        ws_options=WebSocketOptions(
+                            keepalive_ping_interval_seconds=15,
+                            keepalive_ping_timeout_seconds=30,
+                        ),
+                    ):
+                        if first_audio:
+                            stamp("first_audio")
+                            first_audio = False
+                        chunks += 1
+                        audio_q.put(audio)
+                except Exception as exc:
+                    stamp(f"ws_closed: {type(exc).__name__}: {exc}")
+                    # An error after audio was emitted is not retried by
+                    # stream_with_retry; fall through so a resume can still
+                    # deliver the remaining sentences.
+                    if producer_done.is_set() and text_q.empty():
+                        raise
+
+                # The session can end (normally or by error) while text is
+                # still unspoken; the SDK's auto-flush path can finish a
+                # session after the first sentence. Reopen and keep reading
+                # from the same queue so the rest of the reply is still heard.
+                if producer_done.is_set() and text_q.empty():
+                    break
+                if resumes >= MAX_TTS_RESUMES:
+                    print(
+                        "[tts] resume limit reached; reply truncated",
+                        flush=True,
+                    )
+                    break
+                resumes += 1
+                print(
+                    f"[tts] session ended early; resuming (#{resumes})",
+                    flush=True,
+                )
         finally:
             stamp(f"session_finished (chunks={chunks})")
             audio_q.put(None)
@@ -280,19 +333,29 @@ def speak(msgs, scene) -> str:
     # 一次回复 = 一个 ffplay（Speech Session）；新 ffplay 才能吃新一段 mp3，
     # 复用上一轮的 ffplay 会卡在上一段 mp3 的结束标记上而不再出声。
     player = Player()
+    dump_path = os.environ.get("ANI_AUDIO_DUMP")
+    dump_file = open(dump_path, "wb") if dump_path else None
+    total_bytes = 0
     try:
         first_play = True
         while (audio := audio_q.get()) is not None:
             if first_play:
                 stamp("first_chunk_played")
                 first_play = False
+            total_bytes += len(audio)
+            if dump_file is not None:
+                dump_file.write(audio)
             player.write(audio)
     finally:
         player.close()
+        if dump_file is not None:
+            dump_file.close()
+        if TIMING:
+            print(f"[tts] played {total_bytes} bytes", flush=True)
 
     producer.join()
     synthesizer.join()
-    return "".join(texts)
+    return "".join(texts).strip()
 
 
 try:
@@ -327,9 +390,10 @@ try:
         answer = speak(prompt, session.scene())
         session.add_assistant(answer)
 
-        # Separate from the dialogue: session.messages[1:] drops the persona
-        # seed, so only real user/assistant turns reach the extractor.
-        _extract_relationship(session.messages[1:])
+        # Separate from the dialogue: transcript[1:] drops the persona seed, so
+        # only real user/assistant turns reach the extractor. Use the full
+        # record, not the trimmed window, so trimming can't starve the extractor.
+        _extract_relationship(session.transcript[1:])
 
 except KeyboardInterrupt:
     pass

@@ -22,6 +22,14 @@ class TestScene(unittest.TestCase):
         s = Session("seed", scene_description="late night at home", clock=lambda: DAY)
         self.assertEqual(s.scene().description, "late night at home")
 
+    def test_who_is_the_given_subject(self):
+        s = Session("seed", who="subj_user", clock=lambda: DAY)
+        self.assertEqual(s.scene().who, "subj_user")
+
+    def test_who_defaults_to_none(self):
+        s = Session("seed", clock=lambda: DAY)
+        self.assertIsNone(s.scene().who)
+
     def test_context_is_objective_time_and_turn_count(self):
         s = Session("seed", clock=lambda: DAY)
         # A greeted session always has an opening assistant turn before the
