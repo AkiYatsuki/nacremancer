@@ -16,6 +16,7 @@ from brain.language.llm import stream_tokens
 from brain.language.output_guard import classify, sanitize
 from brain.memory import Memory, WorkingState
 from brain.memory.context import inject_recall
+from brain.relationship_extractor import conversation_snippet, update_relationship
 from brain.system_one.feel import analyze
 from relationship import Relationship
 from relationship.render import (
@@ -152,6 +153,22 @@ def _with_relationship_context(messages: list[dict]) -> list[dict]:
     except Exception:  # context injection is best-effort
         logger.debug("relationship context injection failed", exc_info=True)
         return messages
+
+
+def _extract_relationship(messages: list[dict]) -> None:
+    """Best-effort: ask the model for a proposal and commit it.
+
+    Runs as a separate call after the spoken reply — it never mixes into the
+    dialogue. Diagnostic output is gated by ANI_RELATIONSHIP_LOG=1.
+    """
+    if relationship is None:
+        return
+    update_relationship(
+        relationship,
+        target_id=USER_SUBJECT_ID,
+        owner_id=OWNER_SUBJECT_ID,
+        snippet=conversation_snippet(messages),
+    )
 
 
 client = FishAudio()
@@ -342,6 +359,10 @@ try:
         answer = speak(prompt, session.scene())
         session.add_assistant(answer)
         _record("assistant", answer)
+
+        # Separate from the dialogue: session.messages[1:] drops the persona
+        # seed, so only real user/assistant turns reach the extractor.
+        _extract_relationship(session.messages[1:])
 
 except KeyboardInterrupt:
     pass
