@@ -195,9 +195,9 @@ def _latest_user_index(messages: list[dict]) -> int | None:
     return None
 
 
-def _first_assistant_index(messages: list[dict]) -> int | None:
-    for index, message in enumerate(messages):
-        if message.get("role") == "assistant":
+def _latest_assistant_index(messages: list[dict]) -> int | None:
+    for index in range(len(messages) - 1, -1, -1):
+        if messages[index].get("role") == "assistant":
             return index
     return None
 
@@ -211,12 +211,20 @@ def inject_relationship_context(
     This model's chat template requires strict ``user``/``assistant``
     alternation and only allows an initial system message
     (``doc/KnownPitfalls.md`` #1, #2), so a standalone section cannot be added.
-    The block is fused into the **earliest assistant turn**, a stable position
-    across turns. That keeps the prompt append-only between relationship
-    changes (``KnownPitfalls`` #3): the KV prefix is reused, and only a real
-    relationship change re-prefills the tail. Carrying it on the latest
-    assistant instead moves the changed position every turn and costs ~1.1 s
-    per turn (measured).
+    The block is fused into the **latest assistant turn** — the one immediately
+    before the current user message, the same volatile tail ``inject_recall``
+    already uses.
+
+    It used to go into the earliest assistant turn, on the theory that a stable
+    position keeps the prompt append-only between relationship changes. That
+    only holds while the record is stable; in practice it changes almost every
+    turn (10 of 11 turns in one measured session), and a change in the *first*
+    assistant turn invalidates every token after it. The whole prompt was then
+    re-prefilled each turn: measured on ``my-rocinante`` (``num_ctx=4096``),
+    prefill grew 1.7 s → 17.4 s as the prompt grew 1.4k → 3.6k tokens, and the
+    reply's first sentence arrived up to 18 s after the user spoke. On the
+    tail, a change re-prefills the tail only — and because recall already
+    rewrites that same message every turn, the move adds no new re-prefill.
 
     Without an assistant turn before the current user (for example the opening
     greeting), nothing is injected so the seed stays byte-for-byte stable.
@@ -232,7 +240,7 @@ def inject_relationship_context(
             return result
 
     user_index = _latest_user_index(result)
-    carrier = _first_assistant_index(result)
+    carrier = _latest_assistant_index(result)
     if carrier is None or user_index is None or carrier > user_index:
         return result
 

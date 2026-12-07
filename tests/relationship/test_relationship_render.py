@@ -200,9 +200,11 @@ def test_inject_never_touches_the_seed_without_an_assistant_slot():
     assert inject_relationship_context(seed_plus_user, "ctx") == seed_plus_user
 
 
-def test_inject_uses_stable_first_assistant_carrier():
-    # KnownPitfalls #3: a stable carrier keeps the prompt append-only between
-    # relationship changes, so the KV prefix is reused.
+def test_inject_uses_latest_assistant_carrier():
+    # A change in the *first* assistant turn invalidates every token after it
+    # (full re-prefill, measured 1.7s -> 17.4s at 3.6k tokens). The latest
+    # assistant is already rewritten every turn by recall, so the block rides
+    # there and only the tail is re-prefilled.
     messages = [
         {"role": "user", "content": "seed"},
         {"role": "assistant", "content": "hello"},
@@ -213,8 +215,8 @@ def test_inject_uses_stable_first_assistant_carrier():
     out = inject_relationship_context(messages, "ctx")
 
     assert len(out) == len(messages)
-    assert "ctx" in out[1]["content"]  # earliest assistant
-    assert "ctx" not in out[3]["content"]  # not the latest assistant
+    assert "ctx" in out[3]["content"]  # latest assistant, right before "u2"
+    assert "ctx" not in out[1]["content"]  # not the earliest assistant
     assert out[0]["content"] == "seed"  # seed untouched
     assert out[-1]["content"] == "u2"  # user speech untouched
 

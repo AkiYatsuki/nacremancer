@@ -72,6 +72,34 @@ The server has `OLLAMA_NUM_PARALLEL=2`.
 waits on `_chat_idle`). So notice never _starts_ a call while the reply is
 generating; worst case the reply waits for one in-flight notice request.
 
+### First-token latency is prompt prefill, not the model
+
+A 12-turn session (`logs/ani-61833-20261208-032844.log`, `num_ctx=4096`) had
+first-sentence latency drift 1.9 s → 18.2 s. The reply itself was not slower —
+`prompt_eval_duration` accounted for essentially all of it and scaled with the
+_whole_ prompt every turn, i.e. the KV prefix was never reused:
+
+| turn | prompt tokens | prefill | ms/token |
+| ---: | ------------: | ------: | -------: |
+|    1 |          1351 |   1.66s |     1.23 |
+|    5 |          2457 |   7.65s |     3.11 |
+|    9 |          3086 |  12.71s |     4.12 |
+|   10 |          3594 |  17.39s |     4.84 |
+
+Cause: `inject_relationship_context` fused the relationship block into the
+**earliest** assistant turn. The record changed on 10 of 11 turns, and a change
+there invalidates every token after it. The block now rides the **latest**
+assistant turn — the same tail `inject_recall` already rewrites every turn — so a
+change re-prefills the tail only. (A/B on the real model: early carrier
+re-prefilled the full 1.3k-token prompt 3/3 rounds at ~4.3 s; tail carrier served
+the same prompt in ~2.4 s, or from cache. Ollama's two `NUM_PARALLEL` slots make
+single-sample numbers noisy — trust the per-turn scaling in a real log.)
+
+Prompt size is also close to the ceiling: turn 10 reached 3594 of `num_ctx=4096`,
+so a few more turns without a trim would truncate context. Trimming is the only
+remaining prefix breaker (it drops messages from the front; the amortized
+high-water policy in `session/history.py` keeps that rare).
+
 ## Seams left open
 
 1. **Barge-in / interrupt.** `PlaybackWorker` + the per-turn `audio_q` are the
