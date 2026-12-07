@@ -1,0 +1,28 @@
+#!/usr/bin/env sh
+# Repo guardrail: static internal-import check + full test suite.
+#
+# The import check exists because tests may not import chat.py / runtime.py
+# (import-time side effects touch data/), so a broken entrypoint import used to
+# slip through green tests. See scripts/check_imports.py.
+#
+# Usage:
+#   scripts/check            # check + full pytest
+#   scripts/check -x -k foo  # extra args go to pytest
+set -eu
+
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$ROOT"
+
+if [ -n "${PYTHON:-}" ]; then
+    :
+elif [ -x ".venv/bin/python" ]; then
+    PYTHON=".venv/bin/python"
+else
+    PYTHON="python3"
+fi
+
+echo "==> internal import check"
+"$PYTHON" scripts/check_imports.py
+
+echo "==> pytest"
+exec "$PYTHON" -m pytest -q "$@"

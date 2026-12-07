@@ -18,6 +18,10 @@ Single-context: root `GLOSSARY.md` + `docs/adr/`. See `docs/agents/domain.md`.
 
 One turn's flow through reply, playback and notice — threads, ownership, measured model-contention facts, and the seams left for barge-in / notice tuning: `docs/architecture/companion-pipeline.md`.
 
+### Guardrail
+
+`scripts/check` runs a static internal-import check plus full pytest; install it as a pre-commit hook once per clone with `scripts/install-hooks` (`.git/hooks` is untracked). Tests may not import `chat.py` / `runtime.py`, so a broken entrypoint import would otherwise ship with green tests — see `scripts/check_imports.py`.
+
 ### Test isolation（强制）
 
 测试与评测必须和 Ani 的真实数据彻底隔离，**绝不能读写 `data/`**（`data/memory/ani_memory.sqlite3`、`data/relationship/ani_relationship.sqlite3` 是用户真实状态）。
