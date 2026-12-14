@@ -1,0 +1,5 @@
+- [ ] Internet access
+- [ ] MBTI test(with memories)
+- [ ] Ears
+- [ ] Eyes
+- [ ] Embodyment
