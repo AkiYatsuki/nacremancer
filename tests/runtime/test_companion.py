@@ -1,0 +1,185 @@
+"""Companion turn/close contract tests, using fake speaker and worker."""
+
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from brain.memory import Memory
+from runtime.companion import Companion
+from session.session import Session
+
+
+class _FakeSpeaker:
+    def __init__(self, replies: list[str], events: list[str] | None = None) -> None:
+        self._replies = iter(replies)
+        self.calls: list[tuple[list[dict], str]] = []
+        self.closed = False
+        self._events = events
+
+    def speak(self, messages: list[dict], scene: str) -> str:
+        self.calls.append(([dict(m) for m in messages], scene))
+        if self._events is not None:
+            self._events.append("speak")
+        return next(self._replies)
+
+    def close(self) -> None:
+        self.closed = True
+        if self._events is not None:
+            self._events.append("speaker.close")
+
+
+class _FakeWorker:
+    def __init__(self, events: list[str] | None = None) -> None:
+        self.submitted: list[list[dict]] = []
+        self.stopped = False
+        self._events = events
+
+    def submit(self, turns) -> None:
+        self.submitted.append([dict(t) for t in turns])
+        if self._events is not None:
+            self._events.append("worker.submit")
+
+    def stop(self) -> None:
+        self.stopped = True
+        if self._events is not None:
+            self._events.append("worker.stop")
+
+
+class CompanionTest(unittest.TestCase):
+    def test_opening_speaks_seed_and_persists_reply(self):
+        session = Session("seed", scene_description="a room")
+        speaker = _FakeSpeaker(["hello"])
+        worker = _FakeWorker()
+        companion = Companion(
+            session=session,
+            memory=None,
+            relationship=None,
+            speaker=speaker,
+            worker=worker,
+        )
+
+        companion.opening()
+
+        self.assertEqual(
+            session.messages[-1], {"role": "assistant", "content": "hello"}
+        )
+        prompt, scene = speaker.calls[0]
+        self.assertEqual(prompt, [{"role": "user", "content": "seed"}])
+        self.assertEqual(scene, "a room")
+
+    def test_turn_adds_user_speaks_persists_then_submits_snapshot(self):
+        events: list[str] = []
+        session = Session("seed", scene_description="a room")
+        speaker = _FakeSpeaker(["hi back", "sure"], events)
+        worker = _FakeWorker(events)
+        companion = Companion(
+            session=session,
+            memory=None,
+            relationship=None,
+            speaker=speaker,
+            worker=worker,
+            notice_rounds=1,
+        )
+
+        companion.turn("hello")
+        companion.turn("again")
+
+        # The first real user line merges into the seed message (append_user).
+        self.assertEqual(
+            [m["role"] for m in session.messages],
+            ["user", "assistant", "user", "assistant"],
+        )
+        self.assertIn("hello", session.messages[0]["content"])
+        self.assertEqual(session.messages[-1]["content"], "sure")
+        self.assertEqual(events, ["speak", "worker.submit", "speak", "worker.submit"])
+        # The notice snapshot already carries this turn's reply, and is a copy.
+        self.assertEqual(
+            worker.submitted[-1],
+            [
+                {"role": "user", "content": "again"},
+                {"role": "assistant", "content": "sure"},
+            ],
+        )
+        # Prompt handed to the speaker includes the current user turn.
+        prompt, _ = speaker.calls[-1]
+        self.assertIn("again", prompt[-1]["content"])
+
+    def test_close_tears_down_speaker_before_worker_drain(self):
+        events: list[str] = []
+        session = Session("seed", scene_description="a room")
+        speaker = _FakeSpeaker([], events)
+        worker = _FakeWorker(events)
+        companion = Companion(
+            session=session,
+            memory=None,
+            relationship=None,
+            speaker=speaker,
+            worker=worker,
+        )
+
+        companion.close()
+
+        self.assertEqual(events, ["speaker.close", "worker.stop"])
+        self.assertTrue(speaker.closed)
+        self.assertTrue(worker.stopped)
+
+    def test_close_writes_session_continuity_with_temp_memory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            memory = Memory(Path(tmp) / "memory.sqlite3")
+            try:
+                session = Session(
+                    "seed", scene_description="a rain-soaked street", who="subj_user"
+                )
+                speaker = _FakeSpeaker(["hi", "again"])
+                worker = _FakeWorker()
+                companion = Companion(
+                    session=session,
+                    memory=memory,
+                    relationship=None,
+                    speaker=speaker,
+                    worker=worker,
+                )
+                # Two user turns: the first merges into the seed, so ``turns``
+                # only becomes 1 on the second (existing Session semantics).
+                companion.turn("hello")
+                companion.turn("hello again")
+                with patch(
+                    "session.continuity.summarize_session",
+                    return_value="We greeted each other.",
+                ):
+                    companion.close()
+
+                entries = memory.recall("", topic="session_scene")
+                self.assertEqual(entries[0].content, "a rain-soaked street")
+                summaries = memory.recall("", topic="session_summary")
+                self.assertEqual(summaries[0].content, "We greeted each other.")
+            finally:
+                memory.close()
+
+    def test_turn_survives_a_failing_relationship_store(self):
+        class _BrokenRelationship:
+            def __getattr__(self, name):
+                raise RuntimeError("store unavailable")
+
+        session = Session("seed", scene_description="a room")
+        speaker = _FakeSpeaker(["hi back"])
+        worker = _FakeWorker()
+        companion = Companion(
+            session=session,
+            memory=None,
+            relationship=_BrokenRelationship(),
+            speaker=speaker,
+            worker=worker,
+        )
+
+        companion.turn("hello")
+
+        self.assertEqual(
+            session.messages[-1], {"role": "assistant", "content": "hi back"}
+        )
+        self.assertEqual(len(worker.submitted), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
