@@ -9,9 +9,11 @@ from typing import Any, Protocol
 from ollama import SystemOneScoreAnswer, chat, systemone
 
 from brain.memory import Memory
-from brain.relationship_extractor import build_extraction_prompt, extract_json
+from brain.relationship_extractor import extract_json
 from config.models import LLM, SYSTEM_ONE_MODEL
 from relationship import Relationship
+from relationship.registry import REGISTRY
+from relationship.state import DIMENSION_RANGES
 from session.session import Session
 
 logger = logging.getLogger(__name__)
@@ -541,18 +543,54 @@ class SessionState:
 
 
 def build_relationship_prompt(context: Context) -> str:
-    """Build the persona-free relationship proposal prompt from the context.
+    """Build the relationship proposal prompt from the context.
 
-    Reuses the extractor's contract (dimensions only, JSON, no evidence ids) so
-    the domain's proposal shape stays in one place.
+    Unlike the standalone extractor, this also lets the model update *what kind*
+    of relationship this is: it may add or change assessments (friend, a
+    candidate romantic partner, an ended bond). Activation of types that require
+    mutual explicit confirmation is deliberately out of scope: the model may at
+    most propose them as ``candidate``. Evidence ids and confirmations are never
+    requested here; the domain rejects proposals it cannot verify.
     """
     dialogue = context.render_dialogue() or "(empty)"
     previous = _render_previous(context.previous, skip_scene=context.scene)
-    previous_block = f"Previous state:\n{previous}\n\n" if previous else ""
-    snippet = (
-        f"{previous_block}Scene: {context.scene.strip() or '(unknown)'}\n{dialogue}"
+    previous_block = f"Current relationship state:\n{previous}\n\n" if previous else ""
+    ranges = ", ".join(
+        f"{name} [{low}..{high}]" for name, (low, high) in DIMENSION_RANGES.items()
     )
-    return build_extraction_prompt(snippet)
+    types = ", ".join(sorted(REGISTRY))
+    return (
+        "You maintain Ani's impression of her relationship with the user. Read the "
+        "conversation and output ONE JSON object describing only what changed. Do "
+        "not roleplay, explain, or add prose.\n\n"
+        "Ani's own feelings (subjective dimensions), allowed names and ranges: "
+        + ranges
+        + ". Include a dimension only when the dialogue gives evidence for it.\n\n"
+        f"Relationship types: {types}. Update an assessment when the dialogue "
+        "changes what kind of relationship this is:\n"
+        "- status 'candidate': Ani thinks it might be this type but nothing is "
+        "established yet.\n"
+        "- status 'active': only 'friend' may become active from behaviour alone; "
+        "use basis 'behavioral_inference'. Types that require mutual explicit "
+        "confirmation (for example romantic_partner) must NOT become active here: "
+        "propose them as 'candidate' at most.\n"
+        "- status 'ended': only when the dialogue explicitly ends that bond. Never "
+        "infer an ending from silence or a short reply.\n"
+        "Give each assessment a short 'basis'. Allowed keys: dimension_updates, "
+        "relationship_assessments, reason. Do NOT output confirmations, "
+        "evidence_ids, or other_attitude_estimate.\n\n"
+        "Do NOT invent a relationship type the user did not imply, and do not turn "
+        "affection into romance. When unsure, do not update.\n\n"
+        "Schema example:\n"
+        '{"relationship_assessments": [{"type_id": "friend", "status": '
+        '"active", "basis": "behavioral_inference", "confidence": 0.7}], '
+        '"reason": "they started treating each other as friends"}\n\n'
+        "Dimensions and assessments not listed below are unknown.\n\n"
+        + previous_block
+        + f"Scene: {context.scene.strip() or '(unknown)'}\n"
+        + f"Dialogue:\n{dialogue}\n\n"
+        + "JSON:"
+    )
 
 
 def parse_relationship_proposal(
@@ -619,7 +657,7 @@ class RelationshipState:
                     {"role": "user", "content": build_relationship_prompt(context)}
                 ],
                 format="json",
-                options={"temperature": 0.2, "num_predict": 400},
+                options={"temperature": 0.2, "num_predict": 500},
             )
             return parse_relationship_proposal(response.message.content)
         except Exception:  # extraction is best-effort; chat must keep working
