@@ -22,7 +22,7 @@ Manages context, scenes. What user said and what ani said. This is to govern the
   so history does not have to live until process exit.
 - Dialogue is **in-memory only** — there is no on-disk dialogue record yet
   (`save dialogue record` is not implemented; `Memory` stores distilled facts).
-- Continuity across sessions: `chat.py` writes the final scene and a model
+- Continuity across sessions: `session/continuity.py` writes the final scene and a model
   summary into `Memory` (`topic=session_scene` / `topic=session_summary`) at the
   session boundary, and reads the latest pair back into the opening seed.
   `session/summary.py` builds/parses the summary prompt; it does not import

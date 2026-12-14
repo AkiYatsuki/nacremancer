@@ -2,7 +2,8 @@
 
 How one turn flows through the runtime, who owns each thread, the measurements
 that shaped it, and the seams left open for later work. Read this before changing
-`chat.py`, `voice/playback.py`, or `brain/system_one/notice.py`.
+`runtime/companion.py`, `voice/reply.py`, `voice/playback.py`,
+`brain/system_one/notice.py`, or `brain/system_one/notice_worker.py`.
 
 ## The turn invariant
 
@@ -42,10 +43,16 @@ State safety:
 
 ## Module map
 
-- `chat.py` — loop, `speak`, `respond`, `_notice_worker`, `_chat_idle` gate.
+Full map and interface contract: `docs/architecture/companion-module-map.md`.
+
+- `chat.py` — terminal loop + `main()` only.
+- `runtime/companion.py` — `Companion` (composition root, turn orchestration, teardown).
+- `voice/reply.py` — `Speaker` (LLM stream → guard → TTS → playback; `_tts_lock`, resume loop).
+- `brain/system_one/notice_worker.py` — `NoticeWorker` (queue, thread, `chat_idle` gate, drain).
+- `session/continuity.py` — session continuity load/save.
 - `voice/playback.py` — `PlaybackWorker` (single player, ordered turns, lazy open).
 - `brain/system_one/notice.py` — `Context.from_turns`, `notice(max_workers, before_lane)`.
-- `session/session.py` — the `RLock`.
+- `session/session.py` — the `RLock`, `turns` property.
 - `brain/memory/store.py`, `relationship/store.py` — cross-thread connection.
 
 ## Measured facts (2026-12-08, `my-rocinante`)
