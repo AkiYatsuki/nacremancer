@@ -46,6 +46,19 @@ class TestKeywordRecall(MemoryTestCase):
 
         self.assertEqual(self.memory.recall("zebra quantum telescope"), [])
 
+    def test_meta_question_falls_back_to_recent_person_memories(self):
+        recent = self.memory.remember(
+            "We talked about the 408 exam.", with_whom="subj_user"
+        )
+        self.memory.remember("Unrelated other-person note.", with_whom="subj_other")
+
+        entries = self.memory.recall(
+            "so do you remember what we were talking last time",
+            with_whom="subj_user",
+        )
+
+        self.assertEqual([entry.id for entry in entries], [recent])
+
 
 class TestCjkFallback(MemoryTestCase):
     def test_chinese_content_is_searchable(self):

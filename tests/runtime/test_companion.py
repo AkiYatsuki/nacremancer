@@ -1,12 +1,18 @@
 """Companion turn/close contract tests, using fake speaker and worker."""
 
+import os
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 from brain.memory import Memory
-from runtime.companion import Companion
+from brain.system_one.notice_worker import NoticeJob
+from runtime.companion import (
+    Companion,
+    ephemeral_session_enabled,
+    make_notice_runner,
+)
 from session.session import Session
 
 
@@ -154,6 +160,114 @@ class CompanionTest(unittest.TestCase):
                 self.assertEqual(entries[0].content, "a rain-soaked street")
                 summaries = memory.recall("", topic="session_summary")
                 self.assertEqual(summaries[0].content, "We greeted each other.")
+            finally:
+                memory.close()
+
+    def test_ephemeral_env_var_controls_temporary_mode(self):
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertFalse(ephemeral_session_enabled())
+        for raw in ("0", "false", "NO", " off "):
+            with patch.dict(os.environ, {"ANI_MEMORY_WRITE": raw}, clear=True):
+                self.assertTrue(ephemeral_session_enabled())
+        for raw in ("1", "true", "yes", "on"):
+            with patch.dict(os.environ, {"ANI_MEMORY_WRITE": raw}, clear=True):
+                self.assertFalse(ephemeral_session_enabled())
+
+    def test_ephemeral_skips_notice_memory_and_relationship_writes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            memory = Memory(Path(tmp) / "memory.sqlite3")
+            try:
+                session = Session(
+                    "seed", scene_description="a rain-soaked street", who="subj_user"
+                )
+                seen: list[tuple[object, object]] = []
+
+                class _ReadRelationship:
+                    def get_record(self, *args, **kwargs):
+                        return None
+
+                def fake_notice(context, *, memory=None, relationship=None, **kwargs):
+                    seen.append((memory, relationship))
+
+                runner = make_notice_runner(
+                    session=session,
+                    memory=memory,
+                    relationship=_ReadRelationship(),
+                    ephemeral=True,
+                    notice_fn=fake_notice,
+                )
+                runner(
+                    NoticeJob(history=({"role": "user", "content": "hi"},)),
+                    lambda: None,
+                )
+                self.assertEqual(seen, [(None, None)])
+            finally:
+                memory.close()
+
+    def test_ephemeral_still_injects_recalled_memory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            memory = Memory(Path(tmp) / "memory.sqlite3")
+            try:
+                memory.remember("User loves jazz.", with_whom="subj_user")
+                session = Session("seed", scene_description="a room", who="subj_user")
+                speaker = _FakeSpeaker(["hello", "hi"])
+                worker = _FakeWorker()
+                companion = Companion(
+                    session=session,
+                    memory=memory,
+                    relationship=None,
+                    speaker=speaker,
+                    worker=worker,
+                    ephemeral=True,
+                )
+
+                companion.opening()
+                companion.turn("jazz")
+
+                prompt, _ = speaker.calls[-1]
+                self.assertIn("User loves jazz.", prompt[1]["content"])
+            finally:
+                memory.close()
+
+    def test_ephemeral_skips_continuity_record_and_boundary_writes(self):
+        class _ReadRelationship:
+            def __init__(self) -> None:
+                self.write_called = False
+
+            def get_record(self, *args, **kwargs):
+                return None
+
+            def create_record(self, *args, **kwargs):
+                self.write_called = True
+                raise RuntimeError("unexpected write")
+
+            def on_session_boundary(self, *args, **kwargs):
+                self.write_called = True
+                raise RuntimeError("unexpected write")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            memory = Memory(Path(tmp) / "memory.sqlite3")
+            relationship = _ReadRelationship()
+            try:
+                session = Session(
+                    "seed", scene_description="a rain-soaked street", who="subj_user"
+                )
+                speaker = _FakeSpeaker(["hi", "again"])
+                worker = _FakeWorker()
+                companion = Companion(
+                    session=session,
+                    memory=memory,
+                    relationship=relationship,
+                    speaker=speaker,
+                    worker=worker,
+                    ephemeral=True,
+                )
+                companion.turn("hello")
+                companion.turn("hello again")
+                companion.close()
+
+                self.assertFalse(relationship.write_called)
+                self.assertEqual(memory.recall(""), [])
             finally:
                 memory.close()
 

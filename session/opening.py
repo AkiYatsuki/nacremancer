@@ -39,7 +39,9 @@ def _build_previous_session(scene: str | None, summary: str | None) -> str:
         lines.append(f"What happened: {summary}")
     lines.append(
         "This is your own memory of the last time the user was here. "
-        "Treat it as true, but do not narrate it or invent anything beyond it."
+        "Treat it as true. Do not bring it up or narrate it unprompted, "
+        "but answer directly from it if the user asks about last time; "
+        "never invent anything beyond it."
     )
     return "\n".join(lines)
 

@@ -13,6 +13,7 @@ This module is an action (imperative shell): business rules live in
 from __future__ import annotations
 
 import logging
+import os
 from collections.abc import Callable
 from datetime import datetime
 
@@ -21,6 +22,7 @@ from fishaudio import FishAudio
 
 from brain.memory import Memory
 from brain.memory.context import inject_recall
+from brain.memory.dreaming import ExperienceQueue
 from brain.system_one.notice import Context, notice
 from brain.system_one.notice_worker import (
     NOTICE_MAX_WORKERS,
@@ -48,6 +50,22 @@ logger = logging.getLogger(__name__)
 
 SCENE = "You are Ani, a 22-year-old goth woman, talking with the user"
 
+
+_FALSE = {"0", "false", "no", "off"}
+
+
+def ephemeral_session_enabled() -> bool:
+    """Whether this is a temporary session (``ANI_MEMORY_WRITE=0``).
+
+    Unset/blank or truthy defaults to a persistent session. A false value
+    (``0``/``false``/``no``/``off``, e.g. from ``--env-file .env``) treats
+    the session as temporary: it still reads long-term memory/relationship
+    context, but writes neither memory, relationship, nor session continuity.
+    """
+    raw = os.environ.get("ANI_MEMORY_WRITE", "").strip().lower()
+    return raw in _FALSE
+
+
 # How many recent exchanges the notice stage reads. Short lines ("he just left",
 # "your turn") only make sense against the turns they refer back to.
 NOTICE_ROUNDS = 3
@@ -68,12 +86,18 @@ def period_for(hour: int) -> str:
     return "evening"
 
 
-def _prompt_with_recall(memory, messages: list[dict], query: str) -> list[dict]:
-    """Inject memories relevant to the current user turn."""
+def _prompt_with_recall(
+    memory, messages: list[dict], query: str, *, with_whom: str | None = None
+) -> list[dict]:
+    """Inject memories relevant to the current user turn.
+
+    ``with_whom`` scopes recall and lets meta questions (“what did we talk
+    about last time?”) fall back to that person's most recent memories.
+    """
     if memory is None:
         return messages
     try:
-        return inject_recall(messages, memory.recall(query))
+        return inject_recall(messages, memory.recall(query, with_whom=with_whom))
     except Exception:  # recall is best-effort
         logger.debug("recall injection failed", exc_info=True)
         return messages
@@ -136,6 +160,16 @@ def build_notice_context(
     )
 
 
+def _open_experience_queue(memory):
+    if memory is None:
+        return None
+    try:
+        return ExperienceQueue(memory)
+    except Exception:
+        logger.debug("experience queue unavailable", exc_info=True)
+        return None
+
+
 def make_notice_runner(
     *,
     session: Session,
@@ -143,12 +177,21 @@ def make_notice_runner(
     relationship,
     target_id: str = USER_SUBJECT_ID,
     owner_id: str = OWNER_SUBJECT_ID,
+    ephemeral: bool = False,
+    experience_queue=None,
     max_workers: int = NOTICE_MAX_WORKERS,
     notice_fn=notice,
 ) -> Callable[[NoticeJob, Callable[[], None]], None]:
-    """Build the ``run(job, before_lane)`` callback for :class:`NoticeWorker`."""
+    """Build the ``run(job, before_lane)`` callback for :class:`NoticeWorker`.
+
+    In ephemeral mode the context still renders the current relationship, but
+    ``notice`` receives neither store, so no long-term state is written.
+    """
 
     def run(job: NoticeJob, before_lane: Callable[[], None]) -> None:
+        kwargs = {}
+        if experience_queue is not None and not ephemeral:
+            kwargs["experience_queue"] = experience_queue
         notice_fn(
             build_notice_context(
                 job,
@@ -157,13 +200,14 @@ def make_notice_runner(
                 target_id=target_id,
                 owner_id=owner_id,
             ),
-            memory=memory,
+            memory=None if ephemeral else memory,
             session=session,
-            relationship=relationship,
+            relationship=None if ephemeral else relationship,
             target_id=target_id,
             owner_id=owner_id,
             max_workers=max_workers,
             before_lane=before_lane,
+            **kwargs,
         )
         logger.debug("notice | done | scene=%r", session.scene().description)
 
@@ -190,7 +234,7 @@ def _open_memory():
         return None
 
 
-def _open_relationship():
+def _open_relationship(*, ensure_subjects: bool = True):
     # Relationship is best-effort too: chat keeps working if the domain store is
     # unavailable. Subjects are created at startup, but the durable record is only
     # created after the first real user input (§8.1). No MCP or model tool calls.
@@ -201,6 +245,8 @@ def _open_relationship():
             "relationship store unavailable; continuing without it", exc_info=True
         )
         return None
+    if not ensure_subjects:
+        return relationship
     try:
         ensure_identity(
             relationship,
@@ -228,6 +274,7 @@ class Companion:
         target_id: str = USER_SUBJECT_ID,
         owner_id: str = OWNER_SUBJECT_ID,
         notice_rounds: int = NOTICE_ROUNDS,
+        ephemeral: bool = False,
     ) -> None:
         self.session = session
         self.memory = memory
@@ -237,14 +284,21 @@ class Companion:
         self.target_id = target_id
         self.owner_id = owner_id
         self.notice_rounds = notice_rounds
+        self.ephemeral = ephemeral
 
     @classmethod
-    def open(cls) -> "Companion":
-        """Build the real stores, session, speaker and notice worker."""
+    def open(cls, *, ephemeral: bool | None = None) -> "Companion":
+        """Build the real stores, session, speaker and notice worker.
+
+        ``ephemeral=None`` follows ``ANI_MEMORY_WRITE``; a false value makes
+        this a temporary session that reads but never writes long-term stores.
+        """
+        if ephemeral is None:
+            ephemeral = ephemeral_session_enabled()
         now = datetime.now()
         period = period_for(now.hour)
         memory = _open_memory()
-        relationship = _open_relationship()
+        relationship = _open_relationship(ensure_subjects=not ephemeral)
 
         previous = continuity.load(memory, with_whom=USER_SUBJECT_ID)
         session = Session(
@@ -274,6 +328,7 @@ class Companion:
             USER_SUBJECT_ID,
         )
 
+        experience_queue = None if ephemeral else _open_experience_queue(memory)
         worker = NoticeWorker(
             make_notice_runner(
                 session=session,
@@ -281,6 +336,8 @@ class Companion:
                 relationship=relationship,
                 target_id=USER_SUBJECT_ID,
                 owner_id=OWNER_SUBJECT_ID,
+                ephemeral=ephemeral,
+                experience_queue=experience_queue,
                 max_workers=NOTICE_MAX_WORKERS,
             ),
             max_workers=NOTICE_MAX_WORKERS,
@@ -297,6 +354,7 @@ class Companion:
             relationship=relationship,
             speaker=speaker,
             worker=worker,
+            ephemeral=ephemeral,
         )
         _warmup_chat_model()
         worker.start()
@@ -321,7 +379,7 @@ class Companion:
         self.session.add_user(user_input)
 
         # First real input is the meaningful direct interaction (§8.1).
-        if self.relationship is not None:
+        if self.relationship is not None and not self.ephemeral:
             try:
                 ensure_record_after_interaction(
                     self.relationship,
@@ -334,7 +392,12 @@ class Companion:
         print("Ani:", flush=True)
         prompt = _with_relationship_context(
             self.relationship,
-            _prompt_with_recall(self.memory, self.session.messages, user_input),
+            _prompt_with_recall(
+                self.memory,
+                self.session.messages,
+                user_input,
+                with_whom=self.target_id,
+            ),
             target_id=self.target_id,
             owner_id=self.owner_id,
         )
@@ -358,7 +421,7 @@ class Companion:
             self.session.scene().description,
         )
         # One dormancy/wake review at the session boundary (§8.2); never per message.
-        if self.relationship is not None:
+        if self.relationship is not None and not self.ephemeral:
             try:
                 run_session_boundary(
                     self.relationship,
@@ -369,4 +432,5 @@ class Companion:
             except Exception:  # boundary review is best-effort
                 logger.debug("relationship session boundary failed", exc_info=True)
         # Remember how this session ended for the next opening.
-        continuity.save(self.memory, self.session, with_whom=self.target_id)
+        if not self.ephemeral:
+            continuity.save(self.memory, self.session, with_whom=self.target_id)

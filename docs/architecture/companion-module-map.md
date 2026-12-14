@@ -91,7 +91,7 @@ flowchart TD
 
 ```python
 def companion_loop(companion: Companion) -> None: ...  # input() → companion.turn()；EOF 退出
-def main() -> None: ...  # configure_debug → Companion.open → opening/loop → close
+def main(argv=None) -> None: ...  # configure_debug → Companion.open → opening/loop → close
 ```
 
 ### `runtime/companion.py`
@@ -100,9 +100,9 @@ def main() -> None: ...  # configure_debug → Companion.open → opening/loop �
 class Companion:
     def __init__(self, *, session, memory, relationship, speaker, worker,
                  target_id=USER_SUBJECT_ID, owner_id=OWNER_SUBJECT_ID,
-                 notice_rounds=NOTICE_ROUNDS): ...
+                 notice_rounds=NOTICE_ROUNDS, ephemeral=False): ...
     @classmethod
-    def open(cls) -> "Companion": ...      # 真实 stores/client/预热/worker.start()
+    def open(cls, *, ephemeral=None) -> "Companion": ...  # 真实 stores/client/预热/worker.start()
     def opening(self) -> None: ...         # 首句：relationship context → speak → add_assistant
     def turn(self, user_input: str) -> None: ...
         # trim → add_user → ensure_record → prompt(recall+relationship) →
@@ -112,7 +112,16 @@ class Companion:
 
 模块级辅助：`period_for(hour)`、`_prompt_with_recall`、`_with_relationship_context`、
 `build_notice_context`、`make_notice_runner`、`_warmup_chat_model`、`_open_memory`、
-`_open_relationship`。
+`_open_relationship`、`ephemeral_session_enabled`。
+
+### 临时会话模式
+
+`ANI_MEMORY_WRITE=0`（或 `chat.py --ephemeral` / `Companion.open(ephemeral=True)` /
+直接构造 `Companion(ephemeral=True)`）把本次会话当作临时的：仍读取已有 memory 与
+relationship 渲染进 prompt，但所有长期写入都不发生：notice 不传 memory/relationship
+（跳过 `MemoryState` 与 `RelationshipState`，保留内存态 `SessionState`），首轮不建
+relationship record，`close()` 不跑 session boundary、不写 `session_scene`/`session_summary`。
+测试仍按硬规则使用临时路径注入；真实模型手测用这个模式，避免污染 `data/`。
 
 ### `voice/reply.py`
 

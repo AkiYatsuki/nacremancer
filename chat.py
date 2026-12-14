@@ -4,6 +4,7 @@ All wiring, turn orchestration and teardown live in ``runtime.companion``; this
 file only owns the terminal loop and process-level lifecycle.
 """
 
+import argparse
 import sys
 
 from debug_log import configure as configure_debug
@@ -20,13 +21,26 @@ def companion_loop(companion: Companion) -> None:
         companion.turn(user_input)
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description="Run one companion chat session.")
+    parser.add_argument(
+        "--ephemeral",
+        "--no-memory-write",
+        dest="ephemeral",
+        action="store_true",
+        help=(
+            "Temporary session: read long-term state but write neither memory "
+            "nor relationship."
+        ),
+    )
+    args = parser.parse_args(argv)
+
     log_path = configure_debug()
     if log_path is not None:
         # stderr, not stdout: the conversation stream stays clean.
         print(f"[debug] trace -> {log_path}", file=sys.stderr, flush=True)
 
-    companion = Companion.open()
+    companion = Companion.open(ephemeral=True if args.ephemeral else None)
     try:
         companion.opening()
         companion_loop(companion)

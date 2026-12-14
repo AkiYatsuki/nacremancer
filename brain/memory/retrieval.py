@@ -29,11 +29,12 @@ _STOPWORDS = frozenset(
 # keeps a single coincidence ("some") from dragging in an unrelated episode.
 _FILLER_WORDS = frozenset(
     "about actually already also any anything around back been being bit bout "
-    "could did do does doing dunno feel get gets getting go going gonna got "
-    "gotta guess just kinda know like little lot maybe much need now okay ok "
-    "pretty really right say said something some still stuff sure take talk "
-    "tell than thank thanks that thats then thing things think time today want "
-    "wanna way well yeah yes yesterday".split()
+    "conversation could did discussed do does doing dunno earlier feel get gets "
+    "getting go going gonna got gotta guess happened just kinda know last lately "
+    "like little lot maybe much need now okay ok pretty really recall recently "
+    "remember remembered remembering right say said something some still stuff "
+    "sure take talk talked talking tell than thank thanks that thats then thing "
+    "things think time today want wanna way well yeah yes yesterday".split()
 )
 
 _MIN_TERM_CHARS = 3  # shorter ASCII tokens ("ok", "hm") carry little signal
