@@ -13,3 +13,6 @@ data/relationship
 
 # runtime debug traces (ANI_DEBUG=1)
 logs/
+
+# throwaway fixtures (test audio, scratch output)
+tmp/
