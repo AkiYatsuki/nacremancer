@@ -1,33 +1,26 @@
 # Ani
 
-## Agent skills
+每轮只需记住下面两条硬规则。其余按任务查表，细节写在各自主文档里，不在本文件重复。
 
-### Issue tracker
+## 硬规则
 
-Issues and specs live as GitHub issues in `AkiYatsuki/ani-forge` (uses the `gh` CLI). See `docs/agents/issue-tracker.md`.
+- **数据隔离**：测试/评测绝不读写 `data/`。一律用显式临时路径（pytest 用 `tmp_path`，unittest/脚本用 `tempfile.TemporaryDirectory()`）构造 `Memory(path)` / `Relationship(path)`；不调用默认构造的 `Memory()` / `Relationship()`，不调用 `runtime.companion.Companion.open()`（会建真实 store/client 并预热模型）。测试直接构造 `Companion(session=..., memory=..., relationship=..., speaker=..., worker=...)`，注入临时 store 与假 speaker/worker。
+- **收尾检查**：提交前运行 `scripts/check`（静态内部 import 检查 + 全量 pytest）。新 clone 运行一次 `scripts/install-hooks` 安装 pre-commit（`.git/hooks` 不入库）。需要真实模型的评测脚本同样只用临时 store，测完即弃。
 
-### Triage labels
+## 按任务查文档
 
-Five canonical triage roles with default strings (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`). See `docs/agents/triage-labels.md`.
+| 任务                                          | 入口                                                           | 说明                                                                                                       |
+| --------------------------------------------- | -------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| 改 runtime / 线程 / 播放 / notice / 模型延迟  | `docs/architecture/companion-module-map.md`                    | 模块职责、接口、依赖规则；按指针进 `companion-pipeline.md` 看 turn invariant、线程归属、测量结论、开放接缝 |
+| 改 prompt / recall / relationship 注入 / 窗口 | `docs/KnownPitfalls/README.md`                                 | 索引 + quick reference，再进对应单篇                                                                       |
+| 改 memory                                     | `brain/memory/AGENTS.md`                                       | 职责、接口、依赖方向；设计细节在 `brain/memory/MEMORY.md`                                                  |
+| 做 issue / triage / wayfinding                | `docs/agents/issue-tracker.md`、`docs/agents/triage-labels.md` | `gh` 命令、标签字符串、依赖关系                                                                            |
+| 命名领域概念 / 写 ADR                         | `docs/agents/domain.md`                                        | `GLOSSARY.md` 与 `docs/adr/` 当前尚未建立，按需惰性创建                                                    |
 
-### Domain docs
+## 文档职责（改内容先找对家）
 
-Single-context: root `GLOSSARY.md` + `docs/adr/`. See `docs/agents/domain.md`.
-
-### Architecture
-
-One turn's flow through reply, playback and notice — threads, ownership, measured model-contention facts, and the seams left for barge-in / notice tuning: `docs/architecture/companion-pipeline.md`.
-
-### Guardrail
-
-`scripts/check` runs a static internal-import check plus full pytest; install it as a pre-commit hook once per clone with `scripts/install-hooks` (`.git/hooks` is untracked). Tests may not import `chat.py` / `runtime.py`, so a broken entrypoint import would otherwise ship with green tests — see `scripts/check_imports.py`.
-
-### Test isolation（强制）
-
-测试与评测必须和 Ani 的真实数据彻底隔离，**绝不能读写 `data/`**（`data/memory/ani_memory.sqlite3`、`data/relationship/ani_relationship.sqlite3` 是用户真实状态）。
-
-- 一律传入显式临时路径：pytest 用 `tmp_path`，unittest/脚本用 `tempfile.TemporaryDirectory()`，再构造 `Memory(path)` / `Relationship(path)`。
-- **禁止在测试里直接调用 `Memory()` / `Relationship()`** 的默认构造：`DEFAULT_DB_PATH` 指向 `data/`，会污染真实存储。
-- **禁止在测试里 import `chat.py` / `runtime.py`**：它们在 import 时就实例化 `Memory()`、`Relationship()` 等，副作用直接落到 `data/`。需要测逻辑就抽取纯函数/模块单独测。
-- 需要真实模型调用的评测脚本（如 `scripts/eval_relationship_proposal.py`、`scripts/measure_relationship_prompt_eval.py`）同样只能用临时目录建 store，测完即弃。
-- 测试/评测产物不得写回 `data/`；若发现污染，视为测试 bug，先修复隔离再继续。
+- `AGENTS.md`（本文件）：每轮硬规则 + 按需入口索引；不写实现细节。
+- `docs/architecture/*`：结构、模块接口、线程不变量、测量事实。
+- `docs/KnownPitfalls/*`：prompt / 模型硬约束（有测量或 probe 支撑）。
+- `docs/agents/*`：流程约定（issue tracker、triage、domain）。
+- 模块级 `AGENTS.md`（当前仅 `brain/memory/`）：该模块的接口与边界。

@@ -12,7 +12,7 @@ never as their own turn. Where you attach them decides the prefix cache.
 "dedicated section" (HTTP 400).
 
 **Why it breaks**: the chat template (see the `template` from `/api/show`)
-enforces strict `user`/`assistant` alternation after an *optional initial*
+enforces strict `user`/`assistant` alternation after an _optional initial_
 `system` message and raises on any other role. A mid-list section has no valid
 slot — it would put two `user` or two `assistant` turns in a row (HTTP 400),
 and a `system` message after `messages[0]` is rejected. Ending the prompt on an
@@ -28,30 +28,34 @@ valid.
 
 ---
 
-## 9. Carry injected blocks on the **earliest** assistant turn, not the latest
+## 9. Put a **changing** block on the latest assistant turn (the volatile tail)
 
-**Wrong idea**: append the injected block to the most recent assistant turn (or
-the user tail). It is the obvious "put it right before the current turn" choice,
-but it rewrites the tail of the prompt on every turn, so the cache can only reuse
-the prefix up to that turn.
+**Wrong idea**: put a block that changes often (relationship state, recall) on
+the _earliest_ assistant turn, on the theory that a stable position keeps the
+prompt append-only so the prefix cache is reused.
 
-**Measured** (relationship context injected per turn, warm model, same growing
-conversation; harness `scripts/measure_relationship_prompt_eval.py`):
+**Why it breaks**: that only holds while the block stays constant. The
+relationship record changes on almost every turn (10 of 11 turns in one
+measured session). A change in the _first_ assistant turn invalidates every
+token after it, so the whole prompt re-prefills each turn.
 
-| carrier position              | prompt_eval per turn |
-|-------------------------------|----------------------|
-| earliest `assistant` turn     | ~0.17 s (≈ baseline) |
-| latest `assistant` / user tail| ~1.0 s (cache miss)  |
+**Measured** (`my-rocinante`, `num_ctx=4096`, growing 12-turn session): prefill
+climbed from 1.66 s / 1351 tokens on turn 1 to 17.39 s / 3594 tokens on turn 10,
+i.e. the prefix was never reused; reply first-sentence latency drifted 1.9 s →
+18.2 s. A/B on the real model: early carrier re-prefilled the full 1.3k-token
+prompt 3/3 rounds at ~4.3 s; tail carrier served the same prompt in ~2.4 s or
+from cache. (An earlier measurement of ~0.17 s vs ~1.0 s for earliest vs latest
+held only for a _stable_ block; it does not apply to a block that changes per
+turn.)
 
-Attaching to the **first** assistant turn keeps the prompt append-only: token
-positions after the carrier never shift, later turns only add new tokens, so the
-prefix stays reusable. Attaching to the latest turn re-prefills roughly that
-trailing turn every time.
-
-**What works** (`relationship.render.inject_relationship_context`): locate the
-first `assistant` turn (`_first_assistant_index`), fuse the block into it, and
-**skip injection when there is no assistant slot** (e.g. the very first user
-turn). Never touch `messages[0]` (the persona seed, §1).
+**What works** (`relationship.render.inject_relationship_context`): fuse the
+block into the **latest** assistant turn — the one immediately before the
+current user message — via `_latest_assistant_index`, and **skip injection when
+there is no assistant slot** (e.g. the very first user turn). This is the same
+volatile tail `brain.memory.context.inject_recall` already uses; a change
+re-prefills the tail only, and because recall rewrites that message every turn
+the move adds no new re-prefill. Never touch `messages[0]` (the persona seed,
+§1).
 
 **Opening turn (issue #33)**: because there is no assistant slot, the opening
 greeting gets **no** relationship context, and the model tends to narrate a
@@ -63,11 +67,12 @@ Ani says, no asterisks, no scene, no invented past — plus a concrete example o
 the acceptable shape. Re-measure with `scripts/eval_fresh_opening.py`, which
 builds the real opening prompt via `session.opening.build_opening_seed`.
 
-**Cost**: a transient block still forces the carrier turn and the tokens after
-it to re-prefill once per turn; keeping it on the earliest turn bounds that cost
-to a flat ~0.17 s instead of a full trailing re-prefill.
+**Cost**: a changing block re-prefills the carrier turn and everything after it
+once per turn; on the latest assistant turn that tail is the smallest it can be,
+and shared with recall's already-rewritten turn.
 
-**Measure** with `scripts/measure_relationship_prompt_eval.py`. It builds the
-prompt through the real injector and prints `prompt_eval_count` /
-`prompt_eval_duration` per turn; a reused prefix shows a flat
-`prompt_eval_duration` while `prompt_eval_count` grows.
+**Measure** with `scripts/measure_relationship_prompt_eval.py` (`latest_assistant`
+vs `stable_first_assistant` layouts). It builds the prompt through the real
+injector and prints `prompt_eval_count` / `prompt_eval_duration` per turn; a
+reused prefix shows a flat `prompt_eval_duration` while `prompt_eval_count`
+grows.

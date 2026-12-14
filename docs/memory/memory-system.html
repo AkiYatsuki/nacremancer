@@ -1077,15 +1077,15 @@
       <div class="plate-head">
         <h2>Two carriers, one cache</h2>
         <p class="cap">
-          The chat template has no slot for a memory section, so memory rides the newest
-          assistant turn and relationship rides the oldest. Same constraint, opposite ends.
+          The chat template has no slot for a memory section, so both memory and relationship
+          ride the newest assistant turn — the volatile tail that changes per turn.
         </p>
       </div>
 
       <div class="prompt-wrap">
         <div class="col" aria-label="Prompt structure, oldest at top">
           <div class="msg"><span class="who">0</span><span>persona seed · as first <i>user</i> msg</span><span class="tag">prefix</span></div>
-          <div class="msg head"><span class="who">A1</span><span>&lt;relationship_context&gt;</span><span class="tag">head carrier</span></div>
+          <div class="msg"><span class="who">A1</span><span>…</span><span class="tag">history</span></div>
           <div class="msg"><span class="who">U2</span><span>…</span><span class="tag">history</span></div>
           <div class="msg"><span class="who">A2</span><span>…</span><span class="tag">history</span></div>
           <div class="msg"><span class="who">U3</span><span>…</span><span class="tag">history</span></div>
@@ -1093,7 +1093,7 @@
           <div class="msg"><span class="who">U4</span><span>…</span><span class="tag">history</span></div>
           <div class="msg"><span class="who">A4</span><span>…</span><span class="tag">history</span></div>
           <div class="msg"><span class="who">U5</span><span>…</span><span class="tag">history</span></div>
-          <div class="msg tail"><span class="who">A5</span><span>&lt;session_state&gt; + &lt;recalled_context&gt;</span><span class="tag">tail carrier</span></div>
+          <div class="msg tail"><span class="who">A5</span><span>&lt;relationship_context&gt; + &lt;session_state&gt; + &lt;recalled_context&gt;</span><span class="tag">tail carrier</span></div>
           <div class="msg gen"><span class="who">U6</span><span>the new user line</span><span class="tag">generated</span></div>
         </div>
 
@@ -1116,9 +1116,9 @@
       <div class="callout">
         The block is fused into an existing turn, never appended as a fresh section, and
         each item is labelled <code>[kind | status | confidence | source]</code> so the
-        model can tell a remembered fact from the sentence in front of it. Moving the
-        relationship block to the tail was measured at <b>~1.1 s per turn</b> in lost
-        prefix reuse — hence two carriers for two change rates.
+        model can tell a remembered fact from the sentence in front of it. A block that
+        changes per turn must ride the volatile tail: an early carrier re-prefilled the
+        whole 1.3k-token prompt at ~4.3 s, while the tail served it in ~2.4 s or from cache.
       </div>
     </div>
   </section>

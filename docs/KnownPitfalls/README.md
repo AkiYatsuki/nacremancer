@@ -12,17 +12,17 @@ Runtime: `ollama 0.40.21`, model `my-rocinante` (llama, 12.2B, Q4_K_M,
 | ---------------------------------------------------------- | ------------------------------------ | ------------------------------------------------------------------------------------------------------- |
 | [`prompt-construction.md`](prompt-construction.md)         | How to assemble `messages[]`         | §1 seed is a `user` message · §2 no two consecutive `user` · §6 `scene` ≠ history · §7 persona vs scene |
 | [`prefix-cache-and-window.md`](prefix-cache-and-window.md) | Growing vs sliding the prompt        | §3 grow, don't slide · §4 `Session.context()` is a dead path · §5 "3 rounds" doc vs code                |
-| [`context-injection.md`](context-injection.md)             | Carrying recall / relationship state | §8 no standalone injected turn · §9 carry on the earliest assistant turn                                |
+| [`context-injection.md`](context-injection.md)             | Carrying recall / relationship state | §8 no standalone injected turn · §9 changing blocks ride the latest assistant turn                      |
 
 ## Quick reference
 
-| Concern           | Do                                 | Don't                   |
-| ----------------- | ---------------------------------- | ----------------------- |
-| Persona injection | `messages[0]` = `user`             | `role=system`           |
-| Prompt shape      | append-only (grow)                 | sliding window          |
-| Window tail start | at an `assistant` turn             | at `user` after seed    |
-| LLM history       | full `messages`                    | `context(3)` slice      |
-| `feel` scene      | short objective description        | the conversation window |
-| Trimming          | rare, batch, suffix-from-assistant | every turn              |
-| Injected blocks   | fuse into an existing turn         | standalone message      |
-| Injection carrier | earliest `assistant` turn          | latest turn / user tail |
+| Concern           | Do                                      | Don't                                              |
+| ----------------- | --------------------------------------- | -------------------------------------------------- |
+| Persona injection | `messages[0]` = `user`                  | `role=system`                                      |
+| Prompt shape      | append-only (grow)                      | sliding window                                     |
+| Window tail start | at an `assistant` turn                  | at `user` after seed                               |
+| LLM history       | full `messages`                         | `context(3)` slice                                 |
+| `feel` scene      | short objective description             | the conversation window                            |
+| Trimming          | rare, batch, suffix-from-assistant      | every turn                                         |
+| Injected blocks   | fuse into an existing turn              | standalone message                                 |
+| Injection carrier | latest `assistant` turn (volatile tail) | earliest `assistant` turn (only for stable blocks) |
