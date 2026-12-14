@@ -14,6 +14,8 @@ characters make up a reasonable share of the fragment.
 
 import re
 import string
+from dataclasses import dataclass
+from typing import Literal
 
 # Script ranges treated as natural conversational language. Deliberately does
 # NOT include Greek (U+0370-U+03FF) or Mathematical Alphanumeric Symbols
@@ -98,6 +100,44 @@ def classify(sentence: str, said: str) -> str:
     if not is_meaningful_output(stripped):
         return "reject"
     return "speak"
+
+
+# Action markup (``*waves*``), stripped before the sentence is spoken.
+_ACTION_RE = re.compile(r"\*[^*]*\*")
+
+
+@dataclass(frozen=True)
+class GuardedSentence:
+    """One generated sentence after action-stripping, routing and sanitizing.
+
+    ``kind`` follows :func:`classify`: ``reject`` drops the fragment entirely,
+    ``silent`` keeps ``text`` in history without speaking, ``speak`` keeps
+    ``text`` and sends ``said`` to TTS (``said`` may be empty after sanitizing).
+    """
+
+    kind: Literal["reject", "silent", "speak"]
+    text: str
+    said: str
+
+
+def strip_actions(sentence: str) -> str:
+    """Remove ``*action*`` markup; the text that would be spoken."""
+    return _ACTION_RE.sub("", sentence).replace("*", "").strip()
+
+
+def guard_sentence(sentence: str) -> GuardedSentence:
+    """Apply the full per-sentence guard pipeline to one raw sentence."""
+    said = strip_actions(sentence)
+    decision = classify(sentence, said)
+    if decision == "reject":
+        return GuardedSentence(kind="reject", text="", said="")
+    if decision == "silent":
+        return GuardedSentence(kind="silent", text=sentence, said="")
+    return GuardedSentence(
+        kind="speak",
+        text=sanitize(sentence),
+        said=sanitize(said),
+    )
 
 
 def _is_emoji(ch: str) -> bool:

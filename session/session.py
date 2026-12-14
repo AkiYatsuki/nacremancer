@@ -5,7 +5,7 @@
 
 - ``messages`` — the LLM context window. Grows append-only between trims and is
   batch-trimmed at a high-water mark (``session.history``). This is what
-  ``chat.py`` feeds to the model; its shape is cache-sensitive (see
+  ``runtime/companion.py`` feeds to the model; its shape is cache-sensitive (see
   ``docs/KnownPitfalls/prefix-cache-and-window.md``).
 - ``transcript`` — the full append-only record of every turn (seed included).
   Never trimmed, so memory extraction and the relationship extractor can read
@@ -68,6 +68,12 @@ class Session:
     @property
     def seed(self) -> dict:
         return self.messages[0]
+
+    @property
+    def turns(self) -> int:
+        """Completed user turns in the full record (does not shrink on trim)."""
+        with self._lock:
+            return sum(1 for m in self._transcript[1:] if m["role"] == "user")
 
     @property
     def transcript(self) -> list[dict]:

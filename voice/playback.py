@@ -1,6 +1,6 @@
 """Single-owner audio playback: replies play one at a time, in submit order.
 
-The companion cycle decoupled generation from playback (see ``chat.py``): a
+The companion cycle decoupled generation from playback (see ``voice/reply.py``): a
 reply's text is ready to persist the moment the LLM stream ends, while its audio
 may still be synthesizing and playing. That means several replies can overlap in
 generation, but audio must stay strictly serial — one ``ffplay`` process, one

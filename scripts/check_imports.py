@@ -1,10 +1,10 @@
 """Static guardrail: every ``from <internal> import <name>`` must resolve.
 
-Tests are forbidden from importing ``chat.py`` / ``runtime.py`` (import-time
-side effects touch ``data/``), so an entrypoint that imports a name its own file
-no longer ships still passes the whole test suite. That is exactly how ``chat.py``
-briefly imported ``iter_without_context_blocks`` from a module that did not
-define it — 365 green tests, unimportable entrypoint.
+The entrypoints (``chat.py`` / ``runtime.companion``) are mostly untested
+glue, so an entrypoint that imports a name its own file no longer ships could
+still pass the whole test suite. That is exactly how ``chat.py`` briefly
+imported ``iter_without_context_blocks`` from a module that did not define it —
+365 green tests, unimportable entrypoint.
 
 This parses instead of importing: no side effects, no third-party deps, and it
 catches "cannot import name X" across our own packages.
@@ -27,6 +27,7 @@ ROOT = Path(__file__).resolve().parent.parent
 # its own tests); third-party modules resolve to nothing here and are skipped.
 PACKAGES = ("brain", "session", "relationship", "voice", "config")
 ROOT_MODULES = ("chat", "runtime", "debug_log", "timing")
+# ``runtime`` is a package; its top-level module name still resolves internally.
 
 _COMPOUND = tuple(
     kind

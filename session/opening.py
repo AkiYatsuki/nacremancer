@@ -3,7 +3,7 @@
 The opening turn is special: it is the only prompt with no assistant carrier,
 so injected relationship context is skipped (``docs/KnownPitfalls`` #9). The
 persona seed alone must keep the model from narrating a scene or inventing a
-shared past (issue #33). Keeping the seed here means ``chat.py`` and
+shared past (issue #33). Keeping the seed here means ``runtime/companion.py`` and
 ``scripts/eval_fresh_opening.py`` build the exact same bytes and measurements
 describe the real prompt.
 """

@@ -1,13 +1,13 @@
 """Runtime debug trace that never contaminates the conversation output.
 
 Ani's spoken lines are printed to **stdout** (``tag_formatting`` and the
-``print("Ani:", ...)`` in ``chat.py`` / ``runtime.py``). Debug records are
+``print("Ani:", ...)`` in ``chat.py`` / ``runtime/companion.py``). Debug records are
 written to a **file** so a timestamp can never splice into a half-printed
 sentence. Enable it with::
 
-    ANI_DEBUG=1 python runtime.py
-    ANI_DEBUG=1 ANI_DEBUG_STDERR=1 python runtime.py   # mirror to stderr too
-    ANI_DEBUG=1 ANI_DEBUG_PATH=/tmp/ani.log python runtime.py
+    ANI_DEBUG=1 python chat.py
+    ANI_DEBUG=1 ANI_DEBUG_STDERR=1 python chat.py   # mirror to stderr too
+    ANI_DEBUG=1 ANI_DEBUG_PATH=/tmp/ani.log python chat.py
 
 The default log is ``logs/ani-<pid>-<timestamp>.log`` (gitignored). Read it
 live with ``tail -f logs/ani-*.log`` while the companion runs.
@@ -35,7 +35,7 @@ _DATEFMT = "%H:%M:%S"
 
 # Project loggers only: modules use ``logging.getLogger(__name__)``.
 _ALLOWED_EXACT = {"runtime", "chat", "timing", "__main__"}
-_ALLOWED_PREFIXES = ("brain.", "session.", "relationship.", "voice.")
+_ALLOWED_PREFIXES = ("brain.", "session.", "relationship.", "voice.", "runtime.")
 
 
 class _ProjectOnly(logging.Filter):

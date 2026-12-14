@@ -2,7 +2,7 @@
 
 Covers RELATIONSHIP.md §12 (runtime flow / model independence), §13 (persona
 boundary), §1 (no default partner), and §15 acceptance criteria. Tests import
-only relationship modules; runtime.py / chat.py pull in ollama/TTS and are not
+only relationship modules; the companion runtime pulls in ollama/TTS and is not
 imported here.
 """
 

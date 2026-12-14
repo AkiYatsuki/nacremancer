@@ -1,8 +1,7 @@
 """Tests for the static internal-import guardrail (``scripts/check_imports.py``).
 
 Builds throwaway trees under ``tmp_path`` so nothing here imports project
-modules (``chat.py`` / ``runtime.py`` are off-limits: import-time side effects
-touch ``data/``).
+modules (entrypoints are untested glue; import-time side effects touch `data/`).
 """
 
 from __future__ import annotations

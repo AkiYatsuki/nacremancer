@@ -1,6 +1,6 @@
 """Summarize a finished session into one memory Ani can recall later.
 
-The summary is stored by the runtime (``chat.py``) as a memory entry; this
+The summary is stored by the runtime (``session/continuity.py``) as a memory entry; this
 module only builds the prompt and parses the reply, so it stays free of memory
 or storage imports (data flows ``session -> memory``, see ``SESSION.md``).
 """
