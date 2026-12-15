@@ -32,6 +32,7 @@ from brain.system_one.notice_worker import (
 )
 from config.models import LLM as CHAT_MODEL
 from relationship import Relationship
+from runtime.relationship_delivery import relationship_context_for
 from relationship.render import (
     ensure_identity,
     ensure_record_after_interaction,
@@ -368,6 +369,15 @@ class Companion:
                 memory,
                 queue=experience_queue,
                 foreground=foreground,
+                relationship_context_provider=(
+                    None
+                    if relationship is None
+                    else lambda: relationship_context_for(
+                        relationship,
+                        target_subject_id=USER_SUBJECT_ID,
+                        owner_id=OWNER_SUBJECT_ID,
+                    )
+                ),
             )
         companion = cls(
             session=session,

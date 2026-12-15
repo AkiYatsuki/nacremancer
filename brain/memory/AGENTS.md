@@ -38,6 +38,17 @@ state、facts/supersede、reflection/links、消息归档。需要时再加，�
   置信度由证据 profile（来源、不同日期、预测验证、反例、独立性）推导，重复证据/
   重复生成不会抬高；无法验证或预算耗尽的假设转为 `open_questions`，仍不写
   `memory_entries`。每轮审计记录在 `verification_rounds`。
+- 既有记忆整合（#58）：consolidation prompt 可返回 `memory_changes`（merge/compress/
+  reinterpret/revise，必须带 target ids、证据、原因）。置信度 >= 0.8 且未 disputed
+  的低风险变更在本 run 事务内自动提交；低置信度或有争议的进入 `memory_change_proposals`
+  暂存队列，由 `DreamingStore.list/accept/reject_memory_change` 决定。每次修改写
+  `memory_versions`（保留 previous_content 与原因）；merge 的重复记忆标记生命周期为
+  `merged`；原始 `experience_events` 永不覆盖。
+- Relationship Update Proposal（#61）：Dreaming 只产出中立
+  `RelationshipUpdateProposal`（存 `relationship_proposals` 表，`source` 恒为
+  `model_proposal`）；不 import `relationship`、不写 Relationship 存储。交付/校验在
+  `runtime/relationship_delivery.py`，经 `Relationship.apply_proposal` 接受、拒绝或
+  暂存；校验失败完整返回 reasons，提案结果不写回 Memory。
 - 调度（#55）：`DreamingScheduler`/`DreamingWorker` 只在严格空闲窗口持续达到配置时长后
   执行 Pending Dream；前台信号（用户消息、模型生成、TTS 播放、活跃交互任务）总是重置
   窗口并推迟运行。定时回退只创建 request，同样受空闲门约束；ephemeral 不启动调度器。

@@ -14,7 +14,7 @@ from brain.memory.models import MemoryEntry
 # Bump when a migration is added; each entry upgrades v(n) -> v(n+1).
 # Versions 1-6 belonged to the earlier, heavier design. Keeping the version
 # number means existing databases upgrade in place instead of being rebuilt.
-SCHEMA_VERSION = 11
+SCHEMA_VERSION = 12
 
 _MIGRATIONS: dict[int, list[str]] = {
     7: [
@@ -237,6 +237,60 @@ _MIGRATIONS: dict[int, list[str]] = {
         "ON verification_rounds(dreaming_run_id)",
         "CREATE INDEX IF NOT EXISTS idx_verification_rounds_hypothesis "
         "ON verification_rounds(hypothesis_id, round_index)",
+    ],
+    12: [
+        # #58: proposed changes to existing long-term memories. Pending rows
+        # wait for explicit accept/reject; auto-committed and decided rows are
+        # kept for audit without-ever merging Memory and Relationship data.
+        """
+        CREATE TABLE IF NOT EXISTS memory_change_proposals (
+            id                 TEXT PRIMARY KEY,
+            dreaming_run_id    TEXT NOT NULL,
+            operation          TEXT NOT NULL,
+            target_memory_ids  TEXT NOT NULL DEFAULT '[]',
+            proposed_content   TEXT NOT NULL,
+            previous_versions  TEXT NOT NULL DEFAULT '[]',
+            change_reason      TEXT NOT NULL,
+            evidence_ids       TEXT NOT NULL DEFAULT '[]',
+            confidence         REAL NOT NULL,
+            disputed           INTEGER NOT NULL DEFAULT 0,
+            status             TEXT NOT NULL DEFAULT 'pending',
+            created_at         TEXT NOT NULL,
+            decided_at         TEXT
+        )
+        """,
+        "CREATE INDEX IF NOT EXISTS idx_memory_change_proposals_run "
+        "ON memory_change_proposals(dreaming_run_id)",
+        "CREATE INDEX IF NOT EXISTS idx_memory_change_proposals_status "
+        "ON memory_change_proposals(status, created_at)",
+        # #61: neutral Relationship Update Proposals produced by Dreaming.
+        # Stored beside the memory DB only as dreaming audit rows; delivery
+        # goes through the independent Relationship Runtime contract.
+        """
+        CREATE TABLE IF NOT EXISTS relationship_proposals (
+            id                        TEXT PRIMARY KEY,
+            dreaming_run_id           TEXT NOT NULL,
+            target_subject_id         TEXT NOT NULL,
+            owner_id                  TEXT,
+            observations              TEXT NOT NULL DEFAULT '[]',
+            change_reasons            TEXT NOT NULL DEFAULT '[]',
+            revisions                 TEXT NOT NULL DEFAULT '[]',
+            dimension_updates         TEXT NOT NULL DEFAULT '{}',
+            relationship_assessments  TEXT NOT NULL DEFAULT '[]',
+            other_attitude_estimate   TEXT,
+            evidence_ids              TEXT NOT NULL DEFAULT '[]',
+            reason                    TEXT,
+            source                    TEXT NOT NULL DEFAULT 'model_proposal',
+            status                    TEXT NOT NULL DEFAULT 'pending',
+            created_at                TEXT NOT NULL,
+            decided_at                TEXT,
+            decision_reason           TEXT
+        )
+        """,
+        "CREATE INDEX IF NOT EXISTS idx_relationship_proposals_run "
+        "ON relationship_proposals(dreaming_run_id)",
+        "CREATE INDEX IF NOT EXISTS idx_relationship_proposals_status "
+        "ON relationship_proposals(status, created_at)",
     ],
 }
 

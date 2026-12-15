@@ -207,6 +207,75 @@ class VerificationOutcome:
 
 
 @dataclass(frozen=True)
+class MemoryChangeProposal:
+    """A proposed merge/compress/reinterpret/revise of existing memories.
+
+    Low-risk changes (high confidence, not disputed) may be committed during
+    the run; everything else is staged for explicit accept/reject review.
+    ``evidence_ids`` are snapshot references (experience event ids or existing
+    memory ids), never raw DB row ids.
+    """
+
+    operation: str
+    target_memory_ids: tuple[str, ...]
+    proposed_content: str
+    change_reason: str
+    evidence_ids: tuple[str, ...]
+    confidence: float = 0.7
+    disputed: bool = False
+    previous_versions: tuple[tuple[str, str], ...] = ()
+    id: str = ""
+    dreaming_run_id: str | None = None
+    status: str = "pending"
+    created_at: str | None = None
+    decided_at: str | None = None
+
+
+@dataclass(frozen=True)
+class RelationshipUpdateProposal:
+    """A neutral Dreaming proposal for the independent Relationship Runtime.
+
+    Pure data: this module never imports ``relationship`` or writes its store.
+    ``to_relationship_proposal`` produces the exact contract shape accepted by
+    ``Relationship.apply_proposal``; ``source`` is controlled by the runtime,
+    never taken from the model.
+    """
+
+    target_subject_id: str
+    observations: tuple[str, ...] = ()
+    change_reasons: tuple[str, ...] = ()
+    revisions: tuple[str, ...] = ()
+    dimension_updates: dict = field(default_factory=dict)
+    relationship_assessments: list = field(default_factory=list)
+    other_attitude_estimate: dict | None = None
+    evidence_ids: tuple[str, ...] = ()
+    reason: str | None = None
+    owner_id: str | None = None
+    source: str = "model_proposal"
+    id: str = ""
+    dreaming_run_id: str | None = None
+    status: str = "pending"
+    created_at: str | None = None
+    decided_at: str | None = None
+    decision_reason: str | None = None
+
+    def to_relationship_proposal(self) -> dict:
+        """Return the six-field contract expected by Relationship Runtime."""
+        return {
+            "dimension_updates": dict(self.dimension_updates),
+            "relationship_assessments": list(self.relationship_assessments),
+            "other_attitude_estimate": (
+                None
+                if self.other_attitude_estimate is None
+                else dict(self.other_attitude_estimate)
+            ),
+            "evidence_ids": list(self.evidence_ids),
+            "reason": self.reason,
+            "source": self.source,
+        }
+
+
+@dataclass(frozen=True)
 class DreamingResult:
     """Outcome of one run; stable to return again when a run is retried."""
 
@@ -219,3 +288,6 @@ class DreamingResult:
     hypothesis_ids: tuple[str, ...] = ()
     open_question_ids: tuple[str, ...] = ()
     verification_round_ids: tuple[str, ...] = ()
+    memory_change_ids: tuple[str, ...] = ()
+    staged_change_ids: tuple[str, ...] = ()
+    relationship_proposal_ids: tuple[str, ...] = ()

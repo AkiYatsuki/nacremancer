@@ -1,9 +1,12 @@
 """Dreaming Runtime v0.1: snapshot, consolidation, exploration, scheduling."""
 
 from brain.memory.dreaming.consolidation import (
+    AUTO_COMMIT_MIN_CONFIDENCE,
+    MEMORY_CHANGE_OPERATIONS,
     DreamingProposalError,
     build_consolidation_prompt,
     parse_consolidation_proposal,
+    parse_consolidation_result,
 )
 from brain.memory.dreaming.exploration import (
     build_exploration_prompt,
@@ -18,9 +21,16 @@ from brain.memory.dreaming.models import (
     ExplorationProposal,
     Hypothesis,
     KnowledgeCandidate,
+    MemoryChangeProposal,
     OpenQuestion,
+    RelationshipUpdateProposal,
     VerificationOutcome,
     VerificationRound,
+)
+from brain.memory.dreaming.relationship_proposal import (
+    DREAMING_PROPOSAL_SOURCE,
+    build_relationship_proposal_prompt,
+    parse_relationship_update_proposals,
 )
 from brain.memory.dreaming.queue import (
     DEFAULT_EVENT_THRESHOLD_COUNT,
@@ -60,6 +70,7 @@ from brain.memory.dreaming.verification import (
 )
 
 __all__ = [
+    "AUTO_COMMIT_MIN_CONFIDENCE",
     "DEFAULT_REFLECTION_MAX_CALLS",
     "DEFAULT_REFLECTION_MAX_COMPLETION_TOKENS",
     "DEFAULT_REFLECTION_MAX_PROMPT_TOKENS",
@@ -90,17 +101,24 @@ __all__ = [
     "ForegroundActivity",
     "Hypothesis",
     "KnowledgeCandidate",
+    "MEMORY_CHANGE_OPERATIONS",
+    "MemoryChangeProposal",
     "OpenQuestion",
     "ReflectionBudget",
+    "RelationshipUpdateProposal",
     "VerificationOutcome",
     "VerificationRound",
     "build_consolidation_prompt",
+    "DREAMING_PROPOSAL_SOURCE",
     "build_evidence_profile",
     "build_exploration_prompt",
+    "build_relationship_proposal_prompt",
     "build_verification_prompt",
     "compute_confidence",
     "parse_consolidation_proposal",
+    "parse_consolidation_result",
     "parse_exploration_proposal",
+    "parse_relationship_update_proposals",
     "parse_verification_decision",
     "retrieve_evidence",
     "verify_hypotheses",

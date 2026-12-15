@@ -173,6 +173,7 @@ class DreamingScheduler:
         temperature: float = 0.1,
         max_tokens: int = 600,
         timestamp_clock=datetime.now,
+        relationship_context_provider: Callable[[], list[dict]] | None = None,
     ) -> None:
         source = queue.path if queue is not None else None
         if source is None and memory is not None:
@@ -195,6 +196,7 @@ class DreamingScheduler:
             max_tokens=max_tokens,
             clock=timestamp_clock,
         )
+        self._relationship_context_provider = relationship_context_provider
         self._foreground = foreground or ForegroundActivity(clock=clock)
         self._clock = clock
         self._idle_duration = float(idle_duration)
@@ -293,7 +295,12 @@ class DreamingScheduler:
                     self._idle_duration, now=current
                 ):
                     return None
-                result = self._dreaming.run_once()
+                if self._relationship_context_provider is not None:
+                    result = self._dreaming.run_once(
+                        relationship_context=self._relationship_context_provider()
+                    )
+                else:
+                    result = self._dreaming.run_once()
                 self.last_result = result
                 self.last_error = None
                 return result

@@ -6,7 +6,12 @@ import json
 from collections.abc import Iterable
 from typing import Any
 
-from brain.memory.dreaming.models import KnowledgeCandidate
+from brain.memory.dreaming.models import KnowledgeCandidate, MemoryChangeProposal
+
+MEMORY_CHANGE_OPERATIONS = ("merge", "compress", "reinterpret", "revise")
+#: Changes at/above this confidence and not marked disputed auto-commit;
+#: anything lower or contested is staged for explicit review (#58).
+AUTO_COMMIT_MIN_CONFIDENCE = 0.8
 
 
 class DreamingProposalError(ValueError):
@@ -23,7 +28,10 @@ def build_consolidation_prompt(snapshot: dict[str, Any]) -> str:
         for event in events
     ]
     memory_lines = [
-        f"- {memory.get('content')}" for memory in memories if memory.get("content")
+        f"- id={memory.get('id')} | version={memory.get('version')} | "
+        f"{memory.get('content')}"
+        for memory in memories
+        if memory.get("content")
     ]
     events_block = "\n".join(event_lines) if event_lines else "(none)"
     memories_block = "\n".join(memory_lines) if memory_lines else "(none)"
@@ -44,10 +52,31 @@ def build_consolidation_prompt(snapshot: dict[str, Any]) -> str:
         '- If nothing is supported, return {"knowledge": []}.\n'
         "- Allowed keys per item: content, evidence_event_ids, confidence "
         "(0..1), topic, keywords. Do not add a type other than knowledge.\n\n"
+        "You may also organize EXISTING long-term memories by returning "
+        '"memory_changes": [ ... ]. Allowed operations:\n'
+        '- "merge": combine duplicate memories (list every duplicate id).\n'
+        '- "compress": shorten without losing key details.\n'
+        '- "reinterpret": update the interpretation while preserving facts.\n'
+        '- "revise": correct or refine an existing understanding.\n'
+        "Rules for memory_changes:\n"
+        "- Each change MUST list target_memory_ids from the existing memories "
+        "(merge needs at least two), a proposed_content, a non-empty "
+        "change_reason, and evidence_ids citing NEW event ids and/or existing "
+        "memory ids.\n"
+        "- Set disputed=true when evidence conflicts or the revision is "
+        "controversial; uncertain changes are staged, not guessed.\n"
+        '- Do not invent ids. Never rewrite raw experience events.\n'
+        "- If no existing memory needs changing, omit memory_changes or return "
+        "an empty list.\n\n"
         "Schema example:\n"
         '{"knowledge": [{"content": "User adopted a cat named Miso.", '
         '"evidence_event_ids": ["evt-1"], "confidence": 0.9, '
-        '"topic": "pets", "keywords": ["cat", "Miso"]}]}\n\n'
+        '"topic": "pets", "keywords": ["cat", "Miso"]}], '
+        '"memory_changes": [{"operation": "merge", '
+        '"target_memory_ids": ["mem-1", "mem-2"], '
+        '"proposed_content": "Miso is a cat adopted in January.", '
+        '"change_reason": "both memories describe the same cat", '
+        '"evidence_ids": ["evt-1"], "confidence": 0.9, "disputed": false}]}\n\n'
         f"New experience events:\n{events_block}\n\n"
         f"Existing long-term memories:\n{memories_block}\n\n"
         "JSON:"
@@ -92,6 +121,7 @@ def parse_consolidation_proposal(
     raw: str | dict[str, Any],
     *,
     valid_event_ids: Iterable[str],
+    valid_memory_ids: Iterable[str] = (),
 ) -> list[KnowledgeCandidate]:
     """Validate the model output and keep only evidence-backed Knowledge.
 
@@ -99,6 +129,35 @@ def parse_consolidation_proposal(
     that are not Knowledge, have no content, cite no event, or cite an event
     that was not in the snapshot are dropped instead of being promoted.
     """
+    candidates, _ = parse_consolidation_result(
+        raw,
+        valid_event_ids=valid_event_ids,
+        valid_memory_ids=valid_memory_ids,
+    )
+    return candidates
+
+
+def parse_consolidation_result(
+    raw: str | dict[str, Any],
+    *,
+    valid_event_ids: Iterable[str],
+    valid_memory_ids: Iterable[str] = (),
+) -> tuple[list[KnowledgeCandidate], list[MemoryChangeProposal]]:
+    """Parse BOTH new Knowledge and existing-memory change proposals."""
+    candidates = _parse_knowledge(raw, valid_event_ids=valid_event_ids)
+    changes = _parse_memory_changes(
+        raw,
+        valid_event_ids=valid_event_ids,
+        valid_memory_ids=valid_memory_ids,
+    )
+    return candidates, changes
+
+
+def _parse_knowledge(
+    raw: str | dict[str, Any],
+    *,
+    valid_event_ids: Iterable[str],
+) -> list[KnowledgeCandidate]:
     obj = _load_json_object(raw)
     if "knowledge" not in obj:
         raise DreamingProposalError("missing 'knowledge' list")
@@ -157,3 +216,105 @@ def parse_consolidation_proposal(
             )
         )
     return candidates
+
+
+def _clean_string_list(raw: Any) -> tuple[str, ...]:
+    if isinstance(raw, str):
+        raw = [raw]
+    if not isinstance(raw, (list, tuple)):
+        return ()
+    cleaned: list[str] = []
+    for item in raw:
+        text = str(item).strip() if isinstance(item, str) else ""
+        if text and text not in cleaned:
+            cleaned.append(text)
+    return tuple(cleaned)
+
+
+def _parse_memory_changes(
+    raw: str | dict[str, Any],
+    *,
+    valid_event_ids: Iterable[str],
+    valid_memory_ids: Iterable[str],
+) -> list[MemoryChangeProposal]:
+    """Parse memory_changes; malformed/untraceable items are dropped."""
+    obj = _load_json_object(raw)
+    if "memory_changes" not in obj:
+        return []
+    items = obj["memory_changes"]
+    if not isinstance(items, list):
+        raise DreamingProposalError("'memory_changes' must be a list")
+
+    valid_events = {str(event_id) for event_id in valid_event_ids}
+    valid_memories = {str(memory_id) for memory_id in valid_memory_ids}
+    valid_refs = valid_events | valid_memories
+    proposals: list[MemoryChangeProposal] = []
+    seen: set[tuple] = set()
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        operation = item.get("operation")
+        if not isinstance(operation, str):
+            continue
+        operation = operation.strip().lower()
+        if operation not in MEMORY_CHANGE_OPERATIONS:
+            continue
+
+        target_ids = _clean_string_list(
+            item.get("target_memory_ids", item.get("memory_ids", ()))
+        )
+        if not target_ids or any(tid not in valid_memories for tid in target_ids):
+            continue
+        if len(target_ids) != len(set(target_ids)):
+            continue
+        if operation == "merge":
+            if len(target_ids) < 2:
+                continue
+        elif len(target_ids) != 1:
+            continue
+
+        content = item.get("proposed_content", item.get("new_content"))
+        if not isinstance(content, str) or not content.strip():
+            continue
+        reason = item.get("change_reason", item.get("reason"))
+        if not isinstance(reason, str) or not reason.strip():
+            continue
+
+        raw_refs = item.get("evidence_ids", item.get("evidence_event_ids", ()))
+        if isinstance(raw_refs, str):
+            raw_refs = [raw_refs]
+        if not isinstance(raw_refs, (list, tuple)):
+            continue
+        evidence_ids: list[str] = []
+        for ref in raw_refs:
+            text = str(ref).strip()
+            if text in valid_refs and text not in evidence_ids:
+                evidence_ids.append(text)
+        if not evidence_ids:
+            continue
+
+        try:
+            confidence = float(item.get("confidence", 0.7))
+        except (TypeError, ValueError):
+            confidence = 0.7
+        confidence = max(0.0, min(1.0, confidence))
+        disputed = bool(
+            item.get("disputed", item.get("contested", item.get("controversial", False)))
+        )
+
+        key = (operation, target_ids, " ".join(content.split()))
+        if key in seen:
+            continue
+        seen.add(key)
+        proposals.append(
+            MemoryChangeProposal(
+                operation=operation,
+                target_memory_ids=target_ids,
+                proposed_content=content.strip(),
+                change_reason=reason.strip(),
+                evidence_ids=tuple(evidence_ids),
+                confidence=confidence,
+                disputed=disputed,
+            )
+        )
+    return proposals

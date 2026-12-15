@@ -13,7 +13,7 @@ from ollama import chat as ollama_chat
 from brain.memory.dreaming.consolidation import (
     DreamingProposalError,
     build_consolidation_prompt,
-    parse_consolidation_proposal,
+    parse_consolidation_result,
 )
 from brain.memory.dreaming.exploration import (
     build_exploration_prompt,
@@ -23,6 +23,12 @@ from brain.memory.dreaming.models import (
     DreamingResult,
     ExplorationProposal,
     KnowledgeCandidate,
+    MemoryChangeProposal,
+    RelationshipUpdateProposal,
+)
+from brain.memory.dreaming.relationship_proposal import (
+    build_relationship_proposal_prompt,
+    parse_relationship_update_proposals,
 )
 from brain.memory.dreaming.store import DreamingStore
 from brain.memory.dreaming.verification import (
@@ -95,7 +101,12 @@ class Dreaming:
         """Return the stored run record (with parsed snapshot/config)."""
         return self._store.get_run(run_id)
 
-    def run_once(self, *, run_id: str | None = None) -> DreamingResult:
+    def run_once(
+        self,
+        *,
+        run_id: str | None = None,
+        relationship_context: list[dict] | None = None,
+    ) -> DreamingResult:
         """Execute one run, or return the stored result if already completed."""
         run_id = run_id or uuid.uuid4().hex
         existing = self._store.get_run(run_id)
@@ -114,6 +125,9 @@ class Dreaming:
             snapshot = {
                 "events": [event.as_dict() for event in events],
                 "memories": memories,
+                "relationship_context": [
+                    dict(item) for item in (relationship_context or [])
+                ],
             }
             self._store.create_run(
                 run_id,
@@ -140,20 +154,23 @@ class Dreaming:
 
         try:
             events = snapshot.get("events", [])
+            valid_memory_ids = [
+                memory["id"]
+                for memory in snapshot.get("memories", [])
+                if memory.get("id")
+            ]
+            valid_event_ids = [event["id"] for event in events]
             if events:
                 raw = self._ask_model(snapshot)
-                candidates = parse_consolidation_proposal(
+                candidates, memory_changes = parse_consolidation_result(
                     raw,
-                    valid_event_ids=[event["id"] for event in events],
+                    valid_event_ids=valid_event_ids,
+                    valid_memory_ids=valid_memory_ids,
                 )
                 exploration = parse_exploration_proposal(
                     self._ask_exploration_model(snapshot),
-                    valid_memory_ids=[
-                        memory["id"]
-                        for memory in snapshot.get("memories", [])
-                        if memory.get("id")
-                    ],
-                    valid_event_ids=[event["id"] for event in events],
+                    valid_memory_ids=valid_memory_ids,
+                    valid_event_ids=valid_event_ids,
                 )
                 if exploration.hypotheses:
                     exploration = replace(
@@ -177,8 +194,30 @@ class Dreaming:
                     verification = None
             else:
                 candidates = []
+                memory_changes = []
                 exploration = ExplorationProposal()
                 verification = None
+            relationship_proposals: list[RelationshipUpdateProposal] = []
+            relationship_context = snapshot.get("relationship_context") or []
+            if events and relationship_context:
+                owners = {
+                    str(item.get("target_subject_id")): (
+                        str(item.get("owner_id"))
+                        if item.get("owner_id") is not None
+                        else None
+                    )
+                    for item in relationship_context
+                    if isinstance(item, dict) and item.get("target_subject_id")
+                }
+                relationship_proposals = [
+                    replace(item, owner_id=owners.get(item.target_subject_id))
+                    for item in parse_relationship_update_proposals(
+                        self._ask_relationship_model(snapshot),
+                        valid_event_ids=valid_event_ids,
+                        valid_memory_ids=valid_memory_ids,
+                        valid_target_ids=list(owners),
+                    )
+                ]
             output_checkpoint = max(
                 (int(event.get("seq", 0)) for event in events),
                 default=input_checkpoint,
@@ -192,6 +231,8 @@ class Dreaming:
                 completed_at=self._now(),
                 exploration=exploration,
                 verification=verification,
+                memory_changes=memory_changes,
+                relationship_proposals=relationship_proposals,
             )
             return DreamingResult(
                 run_id=run_id,
@@ -210,6 +251,18 @@ class Dreaming:
                 ),
                 verification_round_ids=tuple(
                     item.id for item in self._store.verification_rounds_for_run(run_id)
+                ),
+                memory_change_ids=tuple(
+                    item.id for item in self._store.memory_changes_for_run(run_id)
+                ),
+                staged_change_ids=tuple(
+                    item.id
+                    for item in self._store.memory_changes_for_run(run_id)
+                    if item.status == "pending"
+                ),
+                relationship_proposal_ids=tuple(
+                    item.id
+                    for item in self._store.relationship_proposals_for_run(run_id)
                 ),
             )
         except Exception as exc:
@@ -267,6 +320,17 @@ class Dreaming:
             temperature=self._exploration_temperature,
             max_tokens=self._exploration_max_tokens,
             phase="exploration",
+        )
+
+    def _ask_relationship_model(self, snapshot: dict) -> str:
+        return self._call_model(
+            build_relationship_proposal_prompt(
+                snapshot, snapshot.get("relationship_context") or []
+            ),
+            model=self._model,
+            temperature=self._temperature,
+            max_tokens=self._max_tokens,
+            phase="relationship_proposal",
         )
 
     def _ask_verification_model(self, prompt: str) -> str:
