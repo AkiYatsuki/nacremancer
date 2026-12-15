@@ -15,7 +15,9 @@ from typing import Any
 
 from brain.memory.dreaming.consolidation import (
     DreamingProposalError,
+    _bounded_lines,
     _load_json_object,
+    estimate_prompt_tokens,
 )
 from brain.memory.dreaming.models import (
     Association,
@@ -40,8 +42,6 @@ def build_exploration_prompt(snapshot: dict[str, Any]) -> str:
         for memory in memories
         if memory.get("content")
     ]
-    events_block = "\n".join(event_lines) if event_lines else "(none)"
-    memories_block = "\n".join(memory_lines) if memory_lines else "(none)"
     prior_questions = [
         item
         for item in snapshot.get("prior_open_questions", [])
@@ -52,7 +52,12 @@ def build_exploration_prompt(snapshot: dict[str, Any]) -> str:
         f"{item.get('question')}"
         for item in prior_questions
     ]
-    prior_block = "\n".join(prior_lines) if prior_lines else "(none)"
+    events_block = _bounded_lines(event_lines, 1200, label="events")
+    prior_block = _bounded_lines(prior_lines, 250, label="questions")
+    data_budget = 1500 - estimate_prompt_tokens(events_block) - estimate_prompt_tokens(prior_block)
+    memories_block = _bounded_lines(
+        memory_lines, max(120, data_budget), label="memories"
+    )
     return (
         "You are exploring Ani's experiences during a private dreaming run.\n"
         "Your goal is to discover meaningful connections, generate tentative "

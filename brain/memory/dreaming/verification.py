@@ -25,6 +25,7 @@ from typing import Any
 
 from brain.memory.dreaming.consolidation import (
     DreamingProposalError,
+    _bounded_lines,
     _load_json_object,
 )
 from brain.memory.dreaming.exploration import (
@@ -471,13 +472,13 @@ def build_verification_prompt(
         f"confidence={round_.confidence:.2f} | statement={round_.statement}"
         for round_ in previous_rounds
     ]
-    events_block = "\n".join(all_event_lines) if all_event_lines else "(none)"
-    memories_block = "\n".join(all_memory_lines) if all_memory_lines else "(none)"
-    retrieved_events_block = (
-        "\n".join(retrieved_event_lines) if retrieved_event_lines else "(none)"
+    events_block = _bounded_lines(all_event_lines, 900, label="events")
+    memories_block = _bounded_lines(all_memory_lines, 900, label="memories")
+    retrieved_events_block = _bounded_lines(
+        retrieved_event_lines, 250, label="retrieved events"
     )
-    retrieved_memories_block = (
-        "\n".join(retrieved_memory_lines) if retrieved_memory_lines else "(none)"
+    retrieved_memories_block = _bounded_lines(
+        retrieved_memory_lines, 250, label="retrieved memories"
     )
     previous_block = "\n".join(previous_lines) if previous_lines else "(none)"
     return (

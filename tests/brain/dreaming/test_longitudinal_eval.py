@@ -182,3 +182,65 @@ def test_source_db_cli_option_works(tmp_path, capsys):
     assert main(["--mode", "fake", "--rounds", "2", "--source-db", str(source)]) == 0
     assert "PASS" in capsys.readouterr().out
     assert source.read_bytes() == before
+
+
+def test_prompts_stay_within_small_model_context_with_many_memories():
+    from brain.memory.dreaming.consolidation import build_consolidation_prompt
+    from brain.memory.dreaming.exploration import build_exploration_prompt
+    from brain.memory.dreaming.relationship_proposal import (
+        build_relationship_proposal_prompt,
+    )
+    from brain.memory.dreaming.verification import (
+        build_verification_prompt,
+        estimate_tokens,
+    )
+    from brain.memory.dreaming.models import Hypothesis
+
+    memories = [
+        {
+            "id": f"mem-{index}",
+            "content": f"Long-term memory number {index} " + ("detail " * 20),
+            "topic": "bulk",
+            "version": 1,
+            "happened_at": "2026-01-01T00:00:00+00:00",
+        }
+        for index in range(400)
+    ]
+    events = [
+        {
+            "id": "evt-1",
+            "content": "User adopted a cat named Miso.",
+            "timestamp": "2026-01-02T00:00:00+00:00",
+            "importance": 2.0,
+            "source_id": "src",
+            "topic": "pets",
+        }
+    ]
+    snapshot = {
+        "events": events,
+        "memories": memories,
+        "prior_open_questions": [
+            {"id": f"q-{i}", "topic": "bulk", "question": "Old question " * 10}
+            for i in range(100)
+        ],
+    }
+    prompts = [
+        build_consolidation_prompt(snapshot),
+        build_exploration_prompt(snapshot),
+        build_relationship_proposal_prompt(
+            snapshot, [{"target_subject_id": "subj_1", "owner_id": "owner_1"}]
+        ),
+        build_verification_prompt(
+            snapshot,
+            Hypothesis(statement="User may like pets.", id="hyp-1"),
+            round_index=0,
+            min_rounds=1,
+            max_rounds=2,
+            retrieved_memories=memories[-10:],
+            retrieved_events=events,
+        ),
+    ]
+    for prompt in prompts:
+        # Leave >= 800 completion tokens inside a 4096-token context.
+        assert estimate_tokens(prompt) <= 3200
+        assert "omitted" in prompt or "mem-399" in prompt

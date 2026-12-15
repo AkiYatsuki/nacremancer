@@ -14,6 +14,7 @@ from typing import Any
 
 from brain.memory.dreaming.consolidation import (
     DreamingProposalError,
+    _bounded_lines,
     _load_json_object,
 )
 
@@ -70,8 +71,8 @@ def build_relationship_proposal_prompt(
             )
         relationship_lines.append("\n".join(section))
 
-    events_block = "\n".join(event_lines) if event_lines else "(none)"
-    memories_block = "\n".join(memory_lines) if memory_lines else "(none)"
+    events_block = _bounded_lines(event_lines, 900, label="events")
+    memories_block = _bounded_lines(memory_lines, 1200, label="memories")
     relationship_block = (
         "\n".join(relationship_lines) if relationship_lines else "(none)"
     )

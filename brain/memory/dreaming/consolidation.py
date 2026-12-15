@@ -22,6 +22,44 @@ class DreamingProposalError(ValueError):
     """Raised when the consolidation model output is unusable as a whole."""
 
 
+def estimate_prompt_tokens(text: str) -> int:
+    """Cheap conservative prompt token estimate shared by prompt builders."""
+    if not text:
+        return 0
+    return max(1, (len(text) + 3) // 4)
+
+
+def _bounded_lines(
+    lines: list[str],
+    max_tokens: int,
+    *,
+    label: str = "entries",
+) -> str:
+    """Keep as many newest lines as fit in a model context budget."""
+    if not lines:
+        return "(none)"
+    if max_tokens <= 0:
+        return f"(omitted {len(lines)} {label} due to prompt budget)"
+    chosen: list[str] = []
+    used = 0
+    for line in reversed(lines):
+        cost = estimate_prompt_tokens(line) + 1
+        if used + cost > max_tokens:
+            break
+        chosen.append(line)
+        used += cost
+    chosen.reverse()
+    if not chosen:
+        return f"(omitted {len(lines)} {label} due to prompt budget)"
+    omitted = len(lines) - len(chosen)
+    if omitted:
+        chosen.insert(
+            0,
+            f"... ({omitted} older {label} omitted due to prompt budget) ...",
+        )
+    return "\n".join(chosen)
+
+
 def build_consolidation_prompt(snapshot: dict[str, Any]) -> str:
     """Build the low-creativity prompt for Replay + Knowledge consolidation."""
     events = snapshot.get("events", [])
@@ -37,8 +75,12 @@ def build_consolidation_prompt(snapshot: dict[str, Any]) -> str:
         for memory in memories
         if memory.get("content")
     ]
-    events_block = "\n".join(event_lines) if event_lines else "(none)"
-    memories_block = "\n".join(memory_lines) if memory_lines else "(none)"
+    # Keep the whole request under small local-model context windows (4096)
+    # while leaving room for the JSON completion. New events are kept first;
+    # existing memories are filled into the remaining prompt budget.
+    events_block = _bounded_lines(event_lines, 1700, label="events")
+    memory_budget = max(150, 2200 - estimate_prompt_tokens(events_block))
+    memories_block = _bounded_lines(memory_lines, memory_budget, label="memories")
     return (
         "You consolidate Ani's long-term memory during a private dreaming run.\n\n"
         "Read the new experience events and the existing long-term memories. "
