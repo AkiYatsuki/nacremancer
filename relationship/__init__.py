@@ -95,8 +95,9 @@ class Relationship:
         clock=datetime.now,
         evidence_exists: Callable[[str], bool] | None = None,
         dormant_after_seconds: float | None = None,
+        read_only: bool = False,
     ) -> None:
-        self._store = Store(path)
+        self._store = Store(path, read_only=read_only)
         self._clock = clock
         self._evidence_exists = evidence_exists
         self._dormancy_config = DormancyConfig(

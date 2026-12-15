@@ -1,5 +1,6 @@
 import sqlite3
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -15,6 +16,32 @@ class MemoryTestCase(unittest.TestCase):
     def tearDown(self) -> None:
         self.memory.close()
         self._tmp.cleanup()
+
+
+class TestReadOnly(unittest.TestCase):
+    def test_missing_db_is_not_created(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "nested" / "memory.sqlite3"
+            with self.assertRaises(FileNotFoundError):
+                Memory(path, read_only=True)
+            self.assertFalse(path.parent.exists())
+
+    def test_existing_db_reads_without_writing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "memory.sqlite3"
+            writable = Memory(path)
+            writable.remember("User likes jazz.")
+            writable.close()
+            before = path.read_bytes()
+
+            read_only = Memory(path, read_only=True)
+            try:
+                self.assertEqual(len(read_only.recall("jazz")), 1)
+                with self.assertRaises(sqlite3.OperationalError):
+                    read_only.remember("should fail")
+            finally:
+                read_only.close()
+            self.assertEqual(path.read_bytes(), before)
 
 
 class TestRemember(MemoryTestCase):
@@ -115,6 +142,37 @@ class TestMigration(unittest.TestCase):
                 memory.remember("A new lightweight note.")
                 entries = memory.recall("lightweight")
                 self.assertEqual(len(entries), 1)
+
+    def test_concurrent_openers_migrate_once(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "legacy.sqlite3"
+            conn = sqlite3.connect(path)
+            conn.execute("CREATE TABLE memories (id TEXT PRIMARY KEY, content TEXT)")
+            conn.execute("PRAGMA user_version = 6")
+            conn.commit()
+            conn.close()
+
+            barrier = threading.Barrier(4)
+            errors: list[BaseException] = []
+
+            def open_memory() -> None:
+                barrier.wait()
+                try:
+                    with Memory(path):
+                        pass
+                except BaseException as exc:  # pragma: no cover - assertion below
+                    errors.append(exc)
+
+            threads = [threading.Thread(target=open_memory) for _ in range(4)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+
+            self.assertEqual(errors, [])
+            with sqlite3.connect(path) as conn:
+                version = conn.execute("PRAGMA user_version").fetchone()[0]
+            self.assertEqual(version, 11)
 
 
 if __name__ == "__main__":

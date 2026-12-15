@@ -10,6 +10,8 @@ from brain.memory import Memory
 from brain.system_one.notice_worker import NoticeJob
 from runtime.companion import (
     Companion,
+    _open_memory,
+    _open_relationship,
     ephemeral_session_enabled,
     make_notice_runner,
 )
@@ -162,6 +164,18 @@ class CompanionTest(unittest.TestCase):
                 self.assertEqual(summaries[0].content, "We greeted each other.")
             finally:
                 memory.close()
+
+    def test_open_helpers_use_read_only_stores_in_ephemeral(self):
+        with (
+            patch("runtime.companion.Memory") as memory_cls,
+            patch("runtime.companion.Relationship") as relationship_cls,
+        ):
+            memory_cls.return_value = object()
+            relationship_cls.return_value = object()
+            _open_memory(read_only=True)
+            _open_relationship(ensure_subjects=False, read_only=True)
+            memory_cls.assert_called_once_with(read_only=True)
+            relationship_cls.assert_called_once_with(read_only=True)
 
     def test_ephemeral_env_var_controls_temporary_mode(self):
         with patch.dict(os.environ, {}, clear=True):

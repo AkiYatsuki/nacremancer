@@ -166,28 +166,44 @@ class _TransactionConnection:
 class Store:
     """Owns one ``sqlite3`` connection and brings it to the current schema."""
 
-    def __init__(self, path: str | Path) -> None:
+    def __init__(self, path: str | Path, *, read_only: bool = False) -> None:
         self.path = Path(path)
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        # Read by the main thread for prompt context, written by the background
-        # notice worker. The serialized threading mode (sqlite3.threadsafety == 3)
-        # serializes access to one connection, so the per-thread guard can be off;
-        # busy_timeout absorbs the brief in-flight windows.
-        self._conn = sqlite3.connect(self.path, check_same_thread=False)
+        if read_only:
+            if not self.path.exists():
+                raise FileNotFoundError(self.path)
+            self._conn = sqlite3.connect(
+                f"{self.path.resolve().as_uri()}?mode=ro",
+                uri=True,
+                check_same_thread=False,
+            )
+        else:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            # Read by the main thread for prompt context, written by the background
+            # notice worker. The serialized threading mode (sqlite3.threadsafety == 3)
+            # serializes access to one connection, so the per-thread guard can be off;
+            # busy_timeout absorbs the brief in-flight windows.
+            self._conn = sqlite3.connect(self.path, check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA foreign_keys = ON")
         self._conn.execute("PRAGMA busy_timeout = 5000")
-        self._migrate()
+        if not read_only:
+            self._migrate()
 
     # -- schema ------------------------------------------------------------
 
     def _migrate(self) -> None:
-        current = self._conn.execute("PRAGMA user_version").fetchone()[0]
-        for version in range(current + 1, SCHEMA_VERSION + 1):
-            with self._conn:
+        self._conn.execute("BEGIN IMMEDIATE")
+        try:
+            current = self._conn.execute("PRAGMA user_version").fetchone()[0]
+            for version in range(current + 1, SCHEMA_VERSION + 1):
                 for statement in _MIGRATIONS[version]:
                     self._conn.execute(statement)
                 self._conn.execute(f"PRAGMA user_version = {version}")
+        except BaseException:
+            self._conn.rollback()
+            raise
+        else:
+            self._conn.commit()
 
     @contextmanager
     def transaction(self):

@@ -52,6 +52,29 @@ def _seed(r: Relationship) -> None:
 # -- subjects (§7) --------------------------------------------------------
 
 
+def test_read_only_missing_db_is_not_created(tmp_path):
+    path = tmp_path / "nested" / "relationship.sqlite3"
+    with pytest.raises(FileNotFoundError):
+        Relationship(path, read_only=True)
+    assert not path.parent.exists()
+
+
+def test_read_only_existing_db_reads_without_writing(db):
+    writable = Relationship(db, clock=_clock)
+    _seed(writable)
+    writable.close()
+    before = db.read_bytes()
+
+    read_only = Relationship(db, clock=_clock, read_only=True)
+    try:
+        assert read_only.get_subject("subj_alice") is not None
+        with pytest.raises(sqlite3.OperationalError):
+            read_only.upsert_subject(Subject(id="new", kind="human"))
+    finally:
+        read_only.close()
+    assert db.read_bytes() == before
+
+
 def test_subject_with_two_aliases_round_trips(db):
     alice = Subject(
         id="subj_alice",

@@ -9,7 +9,7 @@
 
 接口 (保持只有两个):
 
-- `Memory.remember(content, *, topic=None, keywords=(), with_whom=None, happened_at=None) -> str`
+- `Memory.remember(content, *, topic=None, keywords=(), with_whom=None, happened_at=None, experience=None) -> str`
 - `Memory.recall(query="", *, limit=5, with_whom=None, topic=None) -> list[MemoryEntry]`
 
 `recall` 的空 query + `with_whom`/`topic` 返回最近条目（按 `happened_at` 倒序），
@@ -20,3 +20,25 @@ state、facts/supersede、reflection/links、消息归档。需要时再加，�
 
 依赖方向: 单向。memory 不 import session / relationship / runtime；`with_whom` 只是
 一个字符串 key，由调用方从 relationship 取，续接记录的写入/读取都在 session/continuity.py。
+
+## Dreaming (v0.1 进行中)
+
+- `brain/memory/dreaming/`: Experience Queue + 手动 Dreaming Run（snapshot → 保守
+  Knowledge → 单事务提交 checkpoint/evidence/version）。与 memory 共用同一个 SQLite
+  文件，schema 在 `brain/memory/store.py` 统一迁移；dreaming 表不复用 `Memory` 的两个公开接口。
+- wake 捕获：`MemoryState` 在 notice/salience 通过时走 `Memory.remember(experience=...)`
+  （仅非 ephemeral 的 `Companion.open` 注入 `experience_queue`），记忆与 Experience Event
+  在同一 SQLite 事务写入；不要改回两个连接分别写入。
+- 探索阶段（#56）：同一轮 run 在保守 Knowledge 之后调用独立 Exploration prompt（更高
+  temperature），产出 Association / Hypothesis / Open Question，存入独立表
+  （`associations` / `hypotheses` / `open_questions`）；绝不写入 `memory_entries`
+  或自动升级为 Knowledge；每条必须可追溯到 snapshot 里的 memory/event ID。
+- 验证阶段（#57）：对每个 Hypothesis 主动检索 snapshot 记忆/事件并同时寻找支持与反证，
+  默认 3～5 轮反思；受 `ReflectionBudget` 硬限制（轮数、调用数、估算 token、时间）。
+  置信度由证据 profile（来源、不同日期、预测验证、反例、独立性）推导，重复证据/
+  重复生成不会抬高；无法验证或预算耗尽的假设转为 `open_questions`，仍不写
+  `memory_entries`。每轮审计记录在 `verification_rounds`。
+- 调度（#55）：`DreamingScheduler`/`DreamingWorker` 只在严格空闲窗口持续达到配置时长后
+  执行 Pending Dream；前台信号（用户消息、模型生成、TTS 播放、活跃交互任务）总是重置
+  窗口并推迟运行。定时回退只创建 request，同样受空闲门约束；ephemeral 不启动调度器。
+- 手动触发：`python -m brain.memory.dreaming [--db ...] [--run-id ...]`。

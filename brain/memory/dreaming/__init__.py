@@ -1,0 +1,107 @@
+"""Dreaming Runtime v0.1: snapshot, consolidation, exploration, scheduling."""
+
+from brain.memory.dreaming.consolidation import (
+    DreamingProposalError,
+    build_consolidation_prompt,
+    parse_consolidation_proposal,
+)
+from brain.memory.dreaming.exploration import (
+    build_exploration_prompt,
+    parse_exploration_proposal,
+)
+from brain.memory.dreaming.models import (
+    Association,
+    DreamingResult,
+    DreamRequest,
+    EvidenceProfile,
+    ExperienceEvent,
+    ExplorationProposal,
+    Hypothesis,
+    KnowledgeCandidate,
+    OpenQuestion,
+    VerificationOutcome,
+    VerificationRound,
+)
+from brain.memory.dreaming.queue import (
+    DEFAULT_EVENT_THRESHOLD_COUNT,
+    DEFAULT_EVENT_THRESHOLD_VALUE,
+    DEFAULT_HIGH_PRIORITY_IMPORTANCE,
+    ExperienceQueue,
+)
+from brain.memory.dreaming.run import (
+    DEFAULT_EXPLORATION_TEMPERATURE,
+    Dreaming,
+    DreamingError,
+)
+from brain.memory.dreaming.scheduler import (
+    DEFAULT_IDLE_DURATION,
+    DEFAULT_POLL_INTERVAL,
+    DEFAULT_SCHEDULED_FALLBACK_INTERVAL,
+    SCHEDULED_FALLBACK_REASON,
+    DreamingScheduler,
+    DreamingWorker,
+    ForegroundActivity,
+)
+from brain.memory.dreaming.store import DreamingStore
+from brain.memory.dreaming.verification import (
+    DEFAULT_REFLECTION_MAX_CALLS,
+    DEFAULT_REFLECTION_MAX_COMPLETION_TOKENS,
+    DEFAULT_REFLECTION_MAX_PROMPT_TOKENS,
+    DEFAULT_REFLECTION_MAX_ROUNDS,
+    DEFAULT_REFLECTION_MAX_SECONDS,
+    DEFAULT_REFLECTION_MIN_ROUNDS,
+    ReflectionBudget,
+    build_evidence_profile,
+    build_verification_prompt,
+    compute_confidence,
+    parse_verification_decision,
+    retrieve_evidence,
+    verify_hypotheses,
+)
+
+__all__ = [
+    "DEFAULT_REFLECTION_MAX_CALLS",
+    "DEFAULT_REFLECTION_MAX_COMPLETION_TOKENS",
+    "DEFAULT_REFLECTION_MAX_PROMPT_TOKENS",
+    "DEFAULT_REFLECTION_MAX_ROUNDS",
+    "DEFAULT_REFLECTION_MAX_SECONDS",
+    "DEFAULT_REFLECTION_MIN_ROUNDS",
+    "DEFAULT_EVENT_THRESHOLD_COUNT",
+    "DEFAULT_EVENT_THRESHOLD_VALUE",
+    "DEFAULT_HIGH_PRIORITY_IMPORTANCE",
+    "DEFAULT_EXPLORATION_TEMPERATURE",
+    "DEFAULT_IDLE_DURATION",
+    "DEFAULT_POLL_INTERVAL",
+    "DEFAULT_SCHEDULED_FALLBACK_INTERVAL",
+    "SCHEDULED_FALLBACK_REASON",
+    "Association",
+    "DreamRequest",
+    "Dreaming",
+    "DreamingError",
+    "DreamingProposalError",
+    "DreamingResult",
+    "DreamingScheduler",
+    "DreamingStore",
+    "DreamingWorker",
+    "ExperienceEvent",
+    "ExperienceQueue",
+    "EvidenceProfile",
+    "ExplorationProposal",
+    "ForegroundActivity",
+    "Hypothesis",
+    "KnowledgeCandidate",
+    "OpenQuestion",
+    "ReflectionBudget",
+    "VerificationOutcome",
+    "VerificationRound",
+    "build_consolidation_prompt",
+    "build_evidence_profile",
+    "build_exploration_prompt",
+    "build_verification_prompt",
+    "compute_confidence",
+    "parse_consolidation_proposal",
+    "parse_exploration_proposal",
+    "parse_verification_decision",
+    "retrieve_evidence",
+    "verify_hypotheses",
+]

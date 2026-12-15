@@ -3,7 +3,8 @@ import logging
 import time
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from pathlib import Path
 from typing import Any, Protocol
 
 from ollama import SystemOneScoreAnswer, chat, systemone
@@ -77,6 +78,7 @@ class Context:
     history: Sequence[Mapping[str, Any]] = ()
     previous: Mapping[str, str] = field(default_factory=dict)
     with_whom: str | None = None
+    importance: float | None = None
 
     def render_dialogue(self) -> str:
         """Dialogue text for prompts; history wins when present."""
@@ -417,11 +419,13 @@ class MemoryState:
         model: str = LLM,
         chat_fn: Callable[..., Any] = chat,
         use_recall: bool = True,
+        experience_queue: Any = None,
     ) -> None:
         self._memory = memory
         self._model = model
         self._chat = chat_fn
         self._use_recall = use_recall
+        self._experience_queue = experience_queue
 
     def update(self, context: Context) -> None:
         """Recall what is already known, then write only new/corrected info."""
@@ -446,11 +450,47 @@ class MemoryState:
             proposal["topic"],
             proposal["content"],
         )
-        self._memory.remember(
+        experience = None
+        if self._experience_queue is not None and self._shares_store():
+            experience = {"importance": self._experience_importance(context)}
+        memory_id = self._memory.remember(
             proposal["content"],
             topic=proposal["topic"],
             keywords=proposal["keywords"],
             with_whom=context.with_whom,  # [WARN] 可能有问题, with whom 应该交给session来实现.
+            experience=experience,
+        )
+        if self._experience_queue is not None and experience is None:
+            self._capture_experience(context, proposal, memory_id)
+
+    def _experience_importance(self, context: Context) -> float:
+        if context.importance is not None:
+            return float(context.importance)
+        return float(self.threshold)
+
+    def _shares_store(self) -> bool:
+        memory_path = getattr(self._memory, "path", None)
+        queue_path = getattr(self._experience_queue, "path", None)
+        if memory_path is None or queue_path is None:
+            return False
+        try:
+            return Path(memory_path).resolve() == Path(queue_path).resolve()
+        except OSError:
+            return False
+
+    def _capture_experience(
+        self, context: Context, proposal: dict[str, Any], memory_id: str
+    ) -> None:
+        """Queue through a separate store when it is not the memory's DB."""
+        if self._experience_queue is None:
+            return
+        self._experience_queue.enqueue(
+            proposal["content"],
+            importance=self._experience_importance(context),
+            source_id=memory_id,
+            topic=proposal["topic"],
+            keywords=proposal["keywords"],
+            with_whom=context.with_whom,
         )
 
     def _recall_known(self, context: Context) -> tuple[str, ...]:
@@ -679,6 +719,7 @@ class SystemOneScoreGate:
         self._systemone = systemone_fn
 
     def decide(self, context: Context, states: Sequence[State]) -> dict[str, bool]:
+        self.last_scores = {}
         if not states:
             return {}
         questions = {
@@ -691,12 +732,14 @@ class SystemOneScoreGate:
             questions=questions,
         )
         decisions: dict[str, bool] = {}
+        scores: dict[str, float] = {}
         for state in states:
             answer = response.answers[state.name]
             if not isinstance(answer, SystemOneScoreAnswer):
                 raise TypeError(f"Expected Score answer for {state.name}")
             passed = answer.score >= state.threshold
             decisions[state.name] = passed
+            scores[state.name] = float(answer.score)
             logger.debug(
                 "gate | %s score=%.2f threshold=%.2f -> %s",
                 state.name,
@@ -704,6 +747,7 @@ class SystemOneScoreGate:
                 state.threshold,
                 "update" if passed else "skip",
             )
+        self.last_scores = scores
         return decisions
 
 
@@ -714,6 +758,7 @@ def default_states(
     relationship: Relationship | None = None,
     target_id: str | None = None,
     owner_id: str | None = None,
+    experience_queue: Any = None,
 ) -> list[State]:
     """Compose the built-in states. Adding a state is a one-line append here
     (or pass an explicit ``states`` list to :func:`notice`).
@@ -723,7 +768,7 @@ def default_states(
     """
     states: list[State] = []
     if memory is not None:
-        states.append(MemoryState(memory))
+        states.append(MemoryState(memory, experience_queue=experience_queue))
     if session is not None:
         states.append(SessionState(session))
     if relationship is not None and target_id is not None:
@@ -741,6 +786,7 @@ def notice(
     relationship: Relationship | None = None,
     target_id: str | None = None,
     owner_id: str | None = None,
+    experience_queue: Any = None,
     states: Sequence[State] | None = None,
     gate: Gate | None = None,
     max_workers: int = 1,
@@ -770,6 +816,7 @@ def notice(
             relationship=relationship,
             target_id=target_id,
             owner_id=owner_id,
+            experience_queue=experience_queue,
         )
     gate = gate or SystemOneScoreGate()
 
@@ -783,9 +830,15 @@ def notice(
             before_lane()
         start = time.perf_counter()
         decisions = gate.decide(context, gated)
+        scores = getattr(gate, "last_scores", {}) or {}
         for state in gated:
             if decisions.get(state.name):
-                state.update(context)
+                score = scores.get(state.name)
+                state.update(
+                    context
+                    if score is None
+                    else replace(context, importance=float(score))
+                )
         logger.debug(
             "notice | gated %s in %.1fs",
             [state.name for state in gated],

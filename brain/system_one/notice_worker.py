@@ -49,9 +49,11 @@ class NoticeWorker:
         run: Callable[[NoticeJob, Callable[[], None]], None],
         *,
         max_workers: int = NOTICE_MAX_WORKERS,
+        foreground=None,
     ) -> None:
         self._run = run
         self.max_workers = max_workers
+        self._foreground = foreground
         self._queue: "queue.Queue[NoticeJob | None]" = queue.Queue()
         self._chat_idle = threading.Event()
         self._chat_idle.set()
@@ -67,10 +69,14 @@ class NoticeWorker:
     def generation_started(self) -> None:
         """Main thread: the chat model is busy generating a reply."""
         self._chat_idle.clear()
+        if self._foreground is not None:
+            self._foreground.generation_started()
 
     def generation_finished(self) -> None:
         """Main thread: the LLM stream ended; notice may start its next lane."""
         self._chat_idle.set()
+        if self._foreground is not None:
+            self._foreground.generation_finished()
 
     def start(self) -> None:
         if self._started:

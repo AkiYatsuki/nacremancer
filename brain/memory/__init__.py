@@ -41,9 +41,16 @@ def _clean_keywords(keywords: Iterable[str] | str | None) -> tuple[str, ...]:
 class Memory:
     """Session-level memories backed by a local SQLite file."""
 
-    def __init__(self, path=DEFAULT_DB_PATH, *, clock=datetime.now) -> None:
-        self._store = Store(path)
+    def __init__(
+        self, path=DEFAULT_DB_PATH, *, clock=datetime.now, read_only: bool = False
+    ) -> None:
+        self._store = Store(path, read_only=read_only)
         self._clock = clock
+
+    @property
+    def path(self) -> Path:
+        """Database file this memory instance is backed by."""
+        return self._store.path
 
     def _now(self) -> str:
         return self._clock().astimezone(timezone.utc).isoformat()
@@ -56,12 +63,15 @@ class Memory:
         keywords: Iterable[str] | str | None = (),
         with_whom: str | None = None,
         happened_at: str | None = None,
+        experience: dict | None = None,
     ) -> str:
         """Append one memory entry and return its id.
 
         ``happened_at`` is when the remembered thing happened; it defaults to
         now. ``with_whom`` is the relationship subject id (or another stable
-        person key) and is the handle for person-scoped recall.
+        person key) and is the handle for person-scoped recall. ``experience``
+        optionally carries an importance signal; when given, the matching
+        Experience Event is inserted in the same transaction.
         """
         if not isinstance(content, str) or not content.strip():
             raise ValueError("memory content must be non-empty text")
@@ -75,7 +85,25 @@ class Memory:
             happened_at=happened_at or now,
             recorded_at=now,
         )
-        self._store.insert_entry(entry)
+        event = None
+        if experience is not None:
+            importance = float(experience["importance"])
+            if importance < 0:
+                raise ValueError("experience importance must be non-negative")
+            event = {
+                "id": uuid.uuid4().hex,
+                "timestamp": experience.get("timestamp") or now,
+                "content": entry.content,
+                "importance": importance,
+                "source_id": entry.id,
+                "topic": entry.topic,
+                "keywords": " ".join(entry.keywords),
+                "with_whom": entry.with_whom,
+            }
+        if event is None:
+            self._store.insert_entry(entry)
+        else:
+            self._store.insert_entry_with_event(entry, event)
         return entry.id
 
     def recall(

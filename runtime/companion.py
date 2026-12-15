@@ -23,6 +23,7 @@ from fishaudio import FishAudio
 from brain.memory import Memory
 from brain.memory.context import inject_recall
 from brain.memory.dreaming import ExperienceQueue
+from brain.memory.dreaming.scheduler import DreamingScheduler, ForegroundActivity
 from brain.system_one.notice import Context, notice
 from brain.system_one.notice_worker import (
     NOTICE_MAX_WORKERS,
@@ -224,22 +225,22 @@ def _warmup_chat_model() -> None:
     )
 
 
-def _open_memory():
+def _open_memory(*, read_only: bool = False):
     # Memory is best-effort: chat keeps working if the store is unavailable.
     # Writes are driven by the companion cycle; chat only reads on each turn.
     try:
-        return Memory()
+        return Memory(read_only=read_only)
     except Exception:
         logger.debug("memory unavailable; continuing without recall", exc_info=True)
         return None
 
 
-def _open_relationship(*, ensure_subjects: bool = True):
+def _open_relationship(*, ensure_subjects: bool = True, read_only: bool = False):
     # Relationship is best-effort too: chat keeps working if the domain store is
     # unavailable. Subjects are created at startup, but the durable record is only
     # created after the first real user input (§8.1). No MCP or model tool calls.
     try:
-        relationship = Relationship()
+        relationship = Relationship(read_only=read_only)
     except Exception:
         logger.debug(
             "relationship store unavailable; continuing without it", exc_info=True
@@ -275,6 +276,9 @@ class Companion:
         owner_id: str = OWNER_SUBJECT_ID,
         notice_rounds: int = NOTICE_ROUNDS,
         ephemeral: bool = False,
+        foreground: ForegroundActivity | None = None,
+        scheduler: DreamingScheduler | None = None,
+        experience_queue=None,
     ) -> None:
         self.session = session
         self.memory = memory
@@ -285,6 +289,10 @@ class Companion:
         self.owner_id = owner_id
         self.notice_rounds = notice_rounds
         self.ephemeral = ephemeral
+        self.foreground = foreground or ForegroundActivity()
+        # Ephemeral sessions must never start background dreaming.
+        self.scheduler = None if ephemeral else scheduler
+        self.experience_queue = experience_queue
 
     @classmethod
     def open(cls, *, ephemeral: bool | None = None) -> "Companion":
@@ -297,8 +305,10 @@ class Companion:
             ephemeral = ephemeral_session_enabled()
         now = datetime.now()
         period = period_for(now.hour)
-        memory = _open_memory()
-        relationship = _open_relationship(ensure_subjects=not ephemeral)
+        memory = _open_memory(read_only=ephemeral)
+        relationship = _open_relationship(
+            ensure_subjects=not ephemeral, read_only=ephemeral
+        )
 
         previous = continuity.load(memory, with_whom=USER_SUBJECT_ID)
         session = Session(
@@ -329,6 +339,7 @@ class Companion:
         )
 
         experience_queue = None if ephemeral else _open_experience_queue(memory)
+        foreground = ForegroundActivity()
         worker = NoticeWorker(
             make_notice_runner(
                 session=session,
@@ -341,13 +352,23 @@ class Companion:
                 max_workers=NOTICE_MAX_WORKERS,
             ),
             max_workers=NOTICE_MAX_WORKERS,
+            foreground=foreground,
         )
         speaker = Speaker(
-            playback=PlaybackWorker(Player),
+            playback=PlaybackWorker(
+                Player, on_busy_change=foreground.set_playback_busy
+            ),
             client=FishAudio(),
             on_generate_start=worker.generation_started,
             on_generate_end=worker.generation_finished,
         )
+        scheduler = None
+        if not ephemeral and experience_queue is not None:
+            scheduler = DreamingScheduler(
+                memory,
+                queue=experience_queue,
+                foreground=foreground,
+            )
         companion = cls(
             session=session,
             memory=memory,
@@ -355,66 +376,87 @@ class Companion:
             speaker=speaker,
             worker=worker,
             ephemeral=ephemeral,
+            foreground=foreground,
+            scheduler=scheduler,
+            experience_queue=experience_queue,
         )
         _warmup_chat_model()
         worker.start()
+        if scheduler is not None:
+            scheduler.start()
         return companion
 
     def opening(self) -> None:
         """Speak the first line of the session."""
         print("Ani:", flush=True)
-        prompt = _with_relationship_context(
-            self.relationship,
-            self.session.messages,
-            target_id=self.target_id,
-            owner_id=self.owner_id,
-        )
-        reply = self.speaker.speak(prompt, self.session.scene().description)
-        self.session.add_assistant(reply)
+        self.foreground.interaction_started()
+        try:
+            prompt = _with_relationship_context(
+                self.relationship,
+                self.session.messages,
+                target_id=self.target_id,
+                owner_id=self.owner_id,
+            )
+            reply = self.speaker.speak(prompt, self.session.scene().description)
+            self.session.add_assistant(reply)
+        finally:
+            self.foreground.interaction_finished()
 
     def turn(self, user_input: str) -> None:
         """Build the prompt for one turn, speak the reply, and persist it."""
         logger.debug("turn %d | user=%r", self.session.turns + 1, user_input)
-        self.session.trim()
-        self.session.add_user(user_input)
+        self.foreground.user_message()
+        self.foreground.interaction_started()
+        try:
+            self.session.trim()
+            self.session.add_user(user_input)
 
-        # First real input is the meaningful direct interaction (§8.1).
-        if self.relationship is not None and not self.ephemeral:
-            try:
-                ensure_record_after_interaction(
-                    self.relationship,
-                    owner_id=self.owner_id,
-                    target_id=self.target_id,
-                )
-            except Exception:  # record creation is best-effort
-                logger.debug("relationship record creation failed", exc_info=True)
+            # First real input is the meaningful direct interaction (§8.1).
+            if self.relationship is not None and not self.ephemeral:
+                try:
+                    ensure_record_after_interaction(
+                        self.relationship,
+                        owner_id=self.owner_id,
+                        target_id=self.target_id,
+                    )
+                except Exception:  # record creation is best-effort
+                    logger.debug("relationship record creation failed", exc_info=True)
 
-        print("Ani:", flush=True)
-        prompt = _with_relationship_context(
-            self.relationship,
-            _prompt_with_recall(
-                self.memory,
-                self.session.messages,
-                user_input,
-                with_whom=self.target_id,
-            ),
-            target_id=self.target_id,
-            owner_id=self.owner_id,
-        )
-        logger.debug("prompt | messages=%d", len(prompt))
-        reply = self.speaker.speak(prompt, self.session.scene().description)
-        self.session.add_assistant(reply)
-        logger.debug("reply | %s", reply)
+            print("Ani:", flush=True)
+            prompt = _with_relationship_context(
+                self.relationship,
+                _prompt_with_recall(
+                    self.memory,
+                    self.session.messages,
+                    user_input,
+                    with_whom=self.target_id,
+                ),
+                target_id=self.target_id,
+                owner_id=self.owner_id,
+            )
+            logger.debug("prompt | messages=%d", len(prompt))
+            reply = self.speaker.speak(prompt, self.session.scene().description)
+            self.session.add_assistant(reply)
+            logger.debug("reply | %s", reply)
 
-        # Queue this turn for the background notice worker (non-blocking).
-        self.worker.submit(self.session.context(rounds=self.notice_rounds))
+            # Queue this turn for the background notice worker (non-blocking).
+            self.worker.submit(self.session.context(rounds=self.notice_rounds))
+        finally:
+            self.foreground.interaction_finished()
 
     def close(self) -> None:
         """Tear down in order: playback, notice drain, boundary, continuity."""
+        if self.scheduler is not None:
+            self.scheduler.stop()
         self.speaker.close()
         # Drain pending notices first so scene/relationship are current for the
         # session-boundary review below.
         self.worker.stop()
+        if self.experience_queue is not None:
+            try:
+                self.experience_queue.close()
+            except Exception:
+                logger.debug("experience queue close failed", exc_info=True)
         logger.info(
             "session end | turns=%d scene=%r",
             self.session.turns,

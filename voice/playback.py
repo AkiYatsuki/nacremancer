@@ -52,12 +52,45 @@ class PlaybackWorker:
     sentinel, so an abstained (silent) reply never opens ``ffplay``.
     """
 
-    def __init__(self, player_factory: Callable[[], Player]) -> None:
+    def __init__(
+        self,
+        player_factory: Callable[[], Player],
+        *,
+        on_busy_change: Callable[[bool], None] | None = None,
+    ) -> None:
         self._factory = player_factory
         self._jobs: "queue.Queue[_Turn | None]" = queue.Queue()
         self._dump_path = os.environ.get("ANI_AUDIO_DUMP")
+        self._on_busy_change = on_busy_change
+        self._pending_turns = 0
+        self._busy = False
+        self._state_lock = threading.Lock()
         self._thread = threading.Thread(target=self._run, name="playback", daemon=True)
         self._thread.start()
+
+    @property
+    def busy(self) -> bool:
+        with self._state_lock:
+            return self._busy
+
+    def _set_turn_active(self, active: bool) -> None:
+        notify: bool | None = None
+        with self._state_lock:
+            if active:
+                self._pending_turns += 1
+                if not self._busy:
+                    self._busy = True
+                    notify = True
+            else:
+                self._pending_turns = max(0, self._pending_turns - 1)
+                if self._pending_turns == 0 and self._busy:
+                    self._busy = False
+                    notify = False
+        if notify is not None and self._on_busy_change is not None:
+            try:
+                self._on_busy_change(notify)
+            except Exception:  # foreground signal must not break playback
+                logger.debug("playback busy callback failed", exc_info=True)
 
     def open_turn(
         self,
@@ -71,6 +104,7 @@ class PlaybackWorker:
         emits it in ``finally``), which closes that turn's player.
         """
         turn = _Turn(on_first=on_first, on_done=on_done)
+        self._set_turn_active(True)
         self._jobs.put(turn)
         return turn.audio
 
@@ -112,3 +146,4 @@ class PlaybackWorker:
                     logger.debug("player close failed", exc_info=True)
             if turn.on_done is not None:
                 turn.on_done()
+            self._set_turn_active(False)

@@ -1,5 +1,6 @@
 - [ ] Internet access
 - [ ] MBTI test(with memories)
+- [ ] Dreaming
 - [ ] Ears
 - [ ] Eyes
 - [ ] Embodyment

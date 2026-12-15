@@ -14,7 +14,7 @@ from brain.memory.models import MemoryEntry
 # Bump when a migration is added; each entry upgrades v(n) -> v(n+1).
 # Versions 1-6 belonged to the earlier, heavier design. Keeping the version
 # number means existing databases upgrade in place instead of being rebuilt.
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 11
 
 _MIGRATIONS: dict[int, list[str]] = {
     7: [
@@ -67,6 +67,177 @@ _MIGRATIONS: dict[int, list[str]] = {
         """,
         "INSERT INTO memory_entry_fts(memory_entry_fts) VALUES ('rebuild')",
     ],
+    8: [
+        # Dreaming reads experience events and writes structured long-term
+        # Knowledge with provenance. The existing table stays the one long-term
+        # memory store; these columns carry the fields dreaming needs.
+        "ALTER TABLE memory_entries ADD COLUMN type TEXT NOT NULL DEFAULT 'note'",
+        "ALTER TABLE memory_entries ADD COLUMN lifecycle_state TEXT NOT NULL DEFAULT 'active'",
+        "ALTER TABLE memory_entries ADD COLUMN importance REAL NOT NULL DEFAULT 0.5",
+        "ALTER TABLE memory_entries ADD COLUMN confidence REAL NOT NULL DEFAULT 1.0",
+        "ALTER TABLE memory_entries ADD COLUMN version INTEGER NOT NULL DEFAULT 1",
+        "ALTER TABLE memory_entries ADD COLUMN updated_at TEXT",
+        "UPDATE memory_entries SET updated_at = recorded_at WHERE updated_at IS NULL",
+        """
+        CREATE TABLE IF NOT EXISTS experience_events (
+            seq               INTEGER PRIMARY KEY AUTOINCREMENT,
+            id                TEXT NOT NULL UNIQUE,
+            timestamp         TEXT NOT NULL,
+            content           TEXT NOT NULL,
+            importance        REAL NOT NULL,
+            source_id         TEXT NOT NULL,
+            processing_status TEXT NOT NULL DEFAULT 'pending',
+            topic             TEXT,
+            keywords          TEXT NOT NULL DEFAULT '',
+            with_whom         TEXT
+        )
+        """,
+        "CREATE INDEX IF NOT EXISTS idx_experience_events_pending "
+        "ON experience_events(processing_status, seq)",
+        """
+        CREATE TABLE IF NOT EXISTS evidence (
+            id              TEXT PRIMARY KEY,
+            memory_id       TEXT NOT NULL,
+            source_event_id TEXT NOT NULL,
+            evidence_type   TEXT NOT NULL,
+            excerpt         TEXT NOT NULL,
+            timestamp       TEXT NOT NULL
+        )
+        """,
+        "CREATE INDEX IF NOT EXISTS idx_evidence_memory ON evidence(memory_id)",
+        "CREATE INDEX IF NOT EXISTS idx_evidence_event ON evidence(source_event_id)",
+        """
+        CREATE TABLE IF NOT EXISTS memory_versions (
+            id               TEXT PRIMARY KEY,
+            memory_id        TEXT NOT NULL,
+            version          INTEGER NOT NULL,
+            previous_content TEXT,
+            new_content      TEXT NOT NULL,
+            change_reason    TEXT,
+            evidence_ids     TEXT NOT NULL DEFAULT '[]',
+            dreaming_run_id  TEXT,
+            created_at       TEXT NOT NULL
+        )
+        """,
+        "CREATE INDEX IF NOT EXISTS idx_memory_versions_memory "
+        "ON memory_versions(memory_id)",
+        "CREATE INDEX IF NOT EXISTS idx_memory_versions_run "
+        "ON memory_versions(dreaming_run_id)",
+        """
+        CREATE TABLE IF NOT EXISTS dreaming_runs (
+            id               TEXT PRIMARY KEY,
+            started_at       TEXT NOT NULL,
+            completed_at     TEXT,
+            status           TEXT NOT NULL,
+            input_checkpoint INTEGER NOT NULL DEFAULT 0,
+            output_checkpoint INTEGER,
+            model_config     TEXT,
+            resource_usage   TEXT,
+            snapshot         TEXT,
+            error            TEXT
+        )
+        """,
+        "CREATE INDEX IF NOT EXISTS idx_dreaming_runs_status "
+        "ON dreaming_runs(status, completed_at)",
+        """
+        CREATE TABLE IF NOT EXISTS dream_requests (
+            id                TEXT PRIMARY KEY,
+            created_at        TEXT NOT NULL,
+            status            TEXT NOT NULL DEFAULT 'pending',
+            reason            TEXT NOT NULL,
+            event_count       INTEGER NOT NULL,
+            total_value       REAL NOT NULL,
+            trigger_checkpoint INTEGER NOT NULL
+        )
+        """,
+    ],
+    9: [
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_dream_requests_one_pending "
+        "ON dream_requests(status, trigger_checkpoint) WHERE status = 'pending'",
+    ],
+    10: [
+        # Exploration produces proposals that are deliberately kept apart from
+        # Knowledge/memory_entries. They are traceable to snapshot ids and can
+        # be reviewed or verified later without ever becoming facts by default.
+        """
+        CREATE TABLE IF NOT EXISTS associations (
+            id                 TEXT PRIMARY KEY,
+            dreaming_run_id    TEXT NOT NULL,
+            source_memory_id   TEXT NOT NULL,
+            target_memory_id   TEXT NOT NULL,
+            description        TEXT NOT NULL,
+            confidence         REAL NOT NULL,
+            memory_ids         TEXT NOT NULL DEFAULT '[]',
+            evidence_event_ids TEXT NOT NULL DEFAULT '[]',
+            topic              TEXT,
+            status             TEXT NOT NULL DEFAULT 'proposed',
+            created_at         TEXT NOT NULL
+        )
+        """,
+        "CREATE INDEX IF NOT EXISTS idx_associations_run "
+        "ON associations(dreaming_run_id)",
+        """
+        CREATE TABLE IF NOT EXISTS hypotheses (
+            id                         TEXT PRIMARY KEY,
+            dreaming_run_id            TEXT NOT NULL,
+            statement                  TEXT NOT NULL,
+            confidence                 REAL NOT NULL,
+            supporting_evidence_ids    TEXT NOT NULL DEFAULT '[]',
+            contradicting_evidence_ids TEXT NOT NULL DEFAULT '[]',
+            related_memory_ids         TEXT NOT NULL DEFAULT '[]',
+            topic                      TEXT,
+            status                     TEXT NOT NULL DEFAULT 'proposed',
+            created_at                 TEXT NOT NULL,
+            last_reviewed_at           TEXT
+        )
+        """,
+        "CREATE INDEX IF NOT EXISTS idx_hypotheses_run ON hypotheses(dreaming_run_id)",
+        """
+        CREATE TABLE IF NOT EXISTS open_questions (
+            id                   TEXT PRIMARY KEY,
+            dreaming_run_id      TEXT NOT NULL,
+            question             TEXT NOT NULL,
+            related_memory_ids   TEXT NOT NULL DEFAULT '[]',
+            related_evidence_ids TEXT NOT NULL DEFAULT '[]',
+            current_hypothesis   TEXT,
+            topic                TEXT,
+            status               TEXT NOT NULL DEFAULT 'open',
+            created_at           TEXT NOT NULL
+        )
+        """,
+        "CREATE INDEX IF NOT EXISTS idx_open_questions_run "
+        "ON open_questions(dreaming_run_id)",
+    ],
+    11: [
+        # Verification keeps an audit trail of each reflection round and budget
+        # usage. Hypotheses retain their final status/confidence in their own
+        # table; unresolved hypotheses are also mirrored as Open Questions.
+        """
+        CREATE TABLE IF NOT EXISTS verification_rounds (
+            id                         TEXT PRIMARY KEY,
+            dreaming_run_id            TEXT NOT NULL,
+            hypothesis_id              TEXT NOT NULL,
+            round_index                INTEGER NOT NULL,
+            decision                   TEXT NOT NULL,
+            statement                  TEXT NOT NULL,
+            confidence                 REAL NOT NULL,
+            supporting_evidence_ids    TEXT NOT NULL DEFAULT '[]',
+            contradicting_evidence_ids TEXT NOT NULL DEFAULT '[]',
+            related_memory_ids         TEXT NOT NULL DEFAULT '[]',
+            retrieved_memory_ids       TEXT NOT NULL DEFAULT '[]',
+            retrieved_event_ids        TEXT NOT NULL DEFAULT '[]',
+            question                   TEXT,
+            rationale                  TEXT,
+            continue_reflection        INTEGER NOT NULL DEFAULT 0,
+            evidence_profile           TEXT NOT NULL DEFAULT '{}',
+            created_at                 TEXT NOT NULL
+        )
+        """,
+        "CREATE INDEX IF NOT EXISTS idx_verification_rounds_run "
+        "ON verification_rounds(dreaming_run_id)",
+        "CREATE INDEX IF NOT EXISTS idx_verification_rounds_hypothesis "
+        "ON verification_rounds(hypothesis_id, round_index)",
+    ],
 }
 
 _ENTRY_COLUMNS = "id, content, topic, keywords, with_whom, happened_at, recorded_at"
@@ -80,47 +251,103 @@ def _to_entry(row: sqlite3.Row) -> MemoryEntry:
     return MemoryEntry(**values)
 
 
+def open_connection(path: str | Path, *, read_only: bool = False) -> sqlite3.Connection:
+    """Open a migrated connection to the memory database.
+
+    Shared by :class:`Store` and the dreaming store so both see the same
+    schema. Callers own the returned connection and must close it. A
+    ``read_only`` connection never creates directories/files or migrates.
+    """
+    path = Path(path)
+    if read_only:
+        if not path.exists():
+            raise FileNotFoundError(path)
+        conn = sqlite3.connect(
+            f"{path.resolve().as_uri()}?mode=ro",
+            uri=True,
+            check_same_thread=False,
+        )
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA busy_timeout = 5000")
+        return conn
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # Recalled on the main thread each turn, written by the background notice
+    # worker and dreaming. The serialized threading mode
+    # (sqlite3.threadsafety == 3) serializes access to one connection, so
+    # disabling the per-thread guard is safe; busy_timeout absorbs the brief
+    # in-flight windows.
+    conn = sqlite3.connect(path, check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA busy_timeout = 5000")
+    _migrate(conn)
+    return conn
+
+
+def _migrate(conn: sqlite3.Connection) -> None:
+    # Take the write lock before reading the version so concurrent openers
+    # cannot both migrate from the same old version (v8 uses non-idempotent
+    # ALTER TABLE statements). busy_timeout absorbs the wait.
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        current = conn.execute("PRAGMA user_version").fetchone()[0]
+        for version in range(current + 1, SCHEMA_VERSION + 1):
+            for statement in _MIGRATIONS.get(version, []):
+                conn.execute(statement)
+            conn.execute(f"PRAGMA user_version = {version}")
+    except BaseException:
+        conn.rollback()
+        raise
+    else:
+        conn.commit()
+
+
 class Store:
     """Owns one ``sqlite3`` connection and brings it to the current schema."""
 
-    def __init__(self, path: str | Path) -> None:
+    def __init__(self, path: str | Path, *, read_only: bool = False) -> None:
         self.path = Path(path)
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        # Recalled on the main thread each turn, written by the background notice
-        # worker. The serialized threading mode (sqlite3.threadsafety == 3)
-        # serializes access to one connection, so disabling the per-thread guard
-        # is safe; busy_timeout absorbs the brief in-flight windows.
-        self._conn = sqlite3.connect(self.path, check_same_thread=False)
-        self._conn.row_factory = sqlite3.Row
-        self._conn.execute("PRAGMA busy_timeout = 5000")
-        self._migrate()
-
-    # -- schema ------------------------------------------------------------
-
-    def _migrate(self) -> None:
-        current = self._conn.execute("PRAGMA user_version").fetchone()[0]
-        for version in range(current + 1, SCHEMA_VERSION + 1):
-            with self._conn:
-                for statement in _MIGRATIONS.get(version, []):
-                    self._conn.execute(statement)
-                self._conn.execute(f"PRAGMA user_version = {version}")
+        self._conn = open_connection(self.path, read_only=read_only)
 
     # -- writes ------------------------------------------------------------
 
+    def _insert_entry(self, entry: MemoryEntry) -> None:
+        self._conn.execute(
+            "INSERT INTO memory_entries "
+            "(id, content, topic, keywords, with_whom, happened_at, recorded_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (
+                entry.id,
+                entry.content,
+                entry.topic,
+                " ".join(entry.keywords),
+                entry.with_whom,
+                entry.happened_at,
+                entry.recorded_at,
+            ),
+        )
+
     def insert_entry(self, entry: MemoryEntry) -> None:
         with self._conn:
+            self._insert_entry(entry)
+
+    def insert_entry_with_event(self, entry: MemoryEntry, event: dict) -> None:
+        """Insert a memory entry and its experience event in one transaction."""
+        with self._conn:
+            self._insert_entry(entry)
             self._conn.execute(
-                "INSERT INTO memory_entries "
-                "(id, content, topic, keywords, with_whom, happened_at, recorded_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO experience_events "
+                "(id, timestamp, content, importance, source_id, processing_status, "
+                "topic, keywords, with_whom) "
+                "VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?)",
                 (
-                    entry.id,
-                    entry.content,
-                    entry.topic,
-                    " ".join(entry.keywords),
-                    entry.with_whom,
-                    entry.happened_at,
-                    entry.recorded_at,
+                    event["id"],
+                    event["timestamp"],
+                    event["content"],
+                    event["importance"],
+                    event["source_id"],
+                    event["topic"],
+                    event["keywords"],
+                    event["with_whom"],
                 ),
             )
 
