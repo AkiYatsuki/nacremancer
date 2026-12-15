@@ -14,7 +14,7 @@ from brain.memory.models import MemoryEntry
 # Bump when a migration is added; each entry upgrades v(n) -> v(n+1).
 # Versions 1-6 belonged to the earlier, heavier design. Keeping the version
 # number means existing databases upgrade in place instead of being rebuilt.
-SCHEMA_VERSION = 15
+SCHEMA_VERSION = 16
 
 _MIGRATIONS: dict[int, list[str]] = {
     7: [
@@ -334,6 +334,13 @@ _MIGRATIONS: dict[int, list[str]] = {
         "ALTER TABLE open_questions ADD COLUMN reactivated_at TEXT",
         "CREATE INDEX IF NOT EXISTS idx_open_questions_status "
         "ON open_questions(status, created_at)",
+    ],
+    16: [
+        # Memory selection for Dreaming: track when each memory was last included
+        # so old memories rotate back into context instead of starving.
+        "ALTER TABLE memory_entries ADD COLUMN last_dreamed_at TEXT",
+        "CREATE INDEX IF NOT EXISTS idx_memory_entries_dreamed "
+        "ON memory_entries(last_dreamed_at)",
     ],
 }
 

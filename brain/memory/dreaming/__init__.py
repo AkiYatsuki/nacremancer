@@ -42,16 +42,16 @@ from brain.memory.dreaming.models import (
     VerificationOutcome,
     VerificationRound,
 )
-from brain.memory.dreaming.relationship_proposal import (
-    DREAMING_PROPOSAL_SOURCE,
-    build_relationship_proposal_prompt,
-    parse_relationship_update_proposals,
-)
 from brain.memory.dreaming.queue import (
     DEFAULT_EVENT_THRESHOLD_COUNT,
     DEFAULT_EVENT_THRESHOLD_VALUE,
     DEFAULT_HIGH_PRIORITY_IMPORTANCE,
     ExperienceQueue,
+)
+from brain.memory.dreaming.relationship_proposal import (
+    DREAMING_PROPOSAL_SOURCE,
+    build_relationship_proposal_prompt,
+    parse_relationship_update_proposals,
 )
 from brain.memory.dreaming.run import (
     DEFAULT_EXPLORATION_TEMPERATURE,
@@ -66,6 +66,13 @@ from brain.memory.dreaming.scheduler import (
     DreamingScheduler,
     DreamingWorker,
     ForegroundActivity,
+)
+from brain.memory.dreaming.selection import (
+    DEFAULT_MEMORY_SELECTION_LIMIT,
+    DEFAULT_MEMORY_SELECTION_MAX_TOKENS,
+    DEFAULT_ROTATION_DAYS,
+    score_memory,
+    select_memories,
 )
 from brain.memory.dreaming.store import (
     CoreMemoryProtectedError,
@@ -106,7 +113,10 @@ __all__ = [
     "DEFAULT_HIGH_PRIORITY_IMPORTANCE",
     "DEFAULT_EXPLORATION_TEMPERATURE",
     "DEFAULT_IDLE_DURATION",
+    "DEFAULT_MEMORY_SELECTION_LIMIT",
+    "DEFAULT_MEMORY_SELECTION_MAX_TOKENS",
     "DEFAULT_POLL_INTERVAL",
+    "DEFAULT_ROTATION_DAYS",
     "DEFAULT_SCHEDULED_FALLBACK_INTERVAL",
     "SCHEDULED_FALLBACK_REASON",
     "Association",
@@ -163,6 +173,8 @@ __all__ = [
     "parse_verification_decision",
     "retrieve_evidence",
     "run_longitudinal_evaluation",
+    "score_memory",
+    "select_memories",
     "verify_hypotheses",
 ]
 

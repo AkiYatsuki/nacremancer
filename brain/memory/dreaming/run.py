@@ -22,6 +22,10 @@ from brain.memory.dreaming.exploration import (
     parse_exploration_proposal,
 )
 from brain.memory.dreaming.forgetting import ForgettingPolicy, ForgettingReport
+from brain.memory.dreaming.selection import (
+    DEFAULT_MEMORY_SELECTION_LIMIT,
+    DEFAULT_MEMORY_SELECTION_MAX_TOKENS,
+)
 from brain.memory.dreaming.models import (
     DreamingResult,
     ExplorationProposal,
@@ -79,6 +83,8 @@ class Dreaming:
         verification_max_tokens: int = DEFAULT_VERIFICATION_MAX_TOKENS,
         reflection_budget: ReflectionBudget | None = None,
         forgetting_policy: ForgettingPolicy | None = None,
+        memory_selection_limit: int = DEFAULT_MEMORY_SELECTION_LIMIT,
+        memory_selection_max_tokens: int = DEFAULT_MEMORY_SELECTION_MAX_TOKENS,
         clock=datetime.now,
         store: DreamingStore | None = None,
     ) -> None:
@@ -97,6 +103,8 @@ class Dreaming:
         self._verification_max_tokens = verification_max_tokens
         self._reflection_budget = reflection_budget
         self._forgetting_policy = forgetting_policy or ForgettingPolicy()
+        self._memory_selection_limit = int(memory_selection_limit)
+        self._memory_selection_max_tokens = int(memory_selection_max_tokens)
         self._clock = clock
 
     def _now(self) -> str:
@@ -127,9 +135,15 @@ class Dreaming:
         else:
             input_checkpoint = self._store.latest_checkpoint()
             events = self._store.pending_events(since_checkpoint=input_checkpoint)
-            memories = self._store.memory_snapshot()
+            event_dicts = [event.as_dict() for event in events]
+            memories = self._store.selected_memory_snapshot(
+                event_dicts,
+                now=self._now(),
+                limit=self._memory_selection_limit,
+                max_tokens=self._memory_selection_max_tokens,
+            )
             snapshot = {
-                "events": [event.as_dict() for event in events],
+                "events": event_dicts,
                 "memories": memories,
                 "relationship_context": [
                     dict(item) for item in (relationship_context or [])
@@ -163,6 +177,10 @@ class Dreaming:
                         else ReflectionBudget().as_dict()
                     ),
                     "forgetting_policy": self._forgetting_policy.as_dict(),
+                    "memory_selection": {
+                        "limit": self._memory_selection_limit,
+                        "max_tokens": self._memory_selection_max_tokens,
+                    },
                 },
             )
 

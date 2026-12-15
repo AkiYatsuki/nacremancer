@@ -22,6 +22,11 @@ from brain.memory.dreaming.forgetting import (
     ForgettingReport,
     apply_forgetting_in_txn,
 )
+from brain.memory.dreaming.selection import (
+    DEFAULT_MEMORY_SELECTION_LIMIT,
+    DEFAULT_MEMORY_SELECTION_MAX_TOKENS,
+    select_memories,
+)
 from brain.memory.dreaming.models import (
     CORE_MEMORY_KINDS,
     Association,
@@ -258,7 +263,7 @@ class DreamingStore:
             "SELECT id, content, topic, keywords, with_whom, happened_at, "
             "recorded_at, type, lifecycle_state, importance, confidence, version, "
             "updated_at, core_kind, core_reason, core_marked_at, dormant_since, "
-            "reactivation_count, last_accessed_at "
+            "reactivation_count, last_accessed_at, last_dreamed_at "
             "FROM memory_entries ORDER BY happened_at, recorded_at, id"
         ).fetchall()
         memories: list[dict[str, Any]] = []
@@ -267,6 +272,23 @@ class DreamingStore:
             values["keywords"] = list(_split_keywords(values.get("keywords")))
             memories.append(values)
         return memories
+
+    def selected_memory_snapshot(
+        self,
+        events: list[dict[str, Any]],
+        *,
+        now: str | None = None,
+        limit: int = DEFAULT_MEMORY_SELECTION_LIMIT,
+        max_tokens: int = DEFAULT_MEMORY_SELECTION_MAX_TOKENS,
+    ) -> list[dict[str, Any]]:
+        """Choose the bounded, relevant memory subset for one Dreaming run."""
+        return select_memories(
+            self.memory_snapshot(),
+            events,
+            now=now or self._now(),
+            limit=limit,
+            max_tokens=max_tokens,
+        )
 
     # -- run ledger --------------------------------------------------------
 
@@ -2152,6 +2174,19 @@ class DreamingStore:
                 run_id=run_id,
             )
             self.last_forgetting_report = report
+            if events:
+                selected_ids = [
+                    str(memory["id"])
+                    for memory in snapshot.get("memories", [])
+                    if isinstance(memory, dict) and memory.get("id")
+                ]
+                if selected_ids:
+                    placeholders = ",".join("?" for _ in selected_ids)
+                    self._conn.execute(
+                        f"UPDATE memory_entries SET last_dreamed_at = ? "
+                        f"WHERE id IN ({placeholders})",
+                        (completed_at, *selected_ids),
+                    )
             self._conn.execute(
                 "UPDATE dreaming_runs SET resource_usage = ? WHERE id = ?",
                 (

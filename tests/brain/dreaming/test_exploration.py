@@ -864,4 +864,4 @@ def test_migration_creates_exploration_tables(tmp_path):
     assert {"associations", "hypotheses", "open_questions"} <= tables
     with sqlite3.connect(path) as conn:
         version = conn.execute("PRAGMA user_version").fetchone()[0]
-    assert version == 15
+    assert version == 16

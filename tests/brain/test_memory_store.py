@@ -172,7 +172,7 @@ class TestMigration(unittest.TestCase):
             self.assertEqual(errors, [])
             with sqlite3.connect(path) as conn:
                 version = conn.execute("PRAGMA user_version").fetchone()[0]
-            self.assertEqual(version, 15)
+            self.assertEqual(version, 16)
 
 
 if __name__ == "__main__":
