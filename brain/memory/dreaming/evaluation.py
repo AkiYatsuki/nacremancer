@@ -72,20 +72,14 @@ def _events_from_prompt(prompt: str) -> list[tuple[str, str]]:
     matches = list(_EARLY_EVENT_LINE_RE.finditer(prompt))
     if not matches:
         matches = list(_LATE_EVENT_LINE_RE.finditer(prompt))
-    return [
-        (match.group("id"), match.group("content").strip())
-        for match in matches
-    ]
+    return [(match.group("id"), match.group("content").strip()) for match in matches]
 
 
 def _memories_from_prompt(prompt: str) -> list[tuple[str, str]]:
     matches = list(_EARLY_MEMORY_LINE_RE.finditer(prompt))
     if not matches:
         matches = list(_LATE_MEMORY_LINE_RE.finditer(prompt))
-    return [
-        (match.group("id"), match.group("content").strip())
-        for match in matches
-    ]
+    return [(match.group("id"), match.group("content").strip()) for match in matches]
 
 
 def _find_id(items: list[tuple[str, str]], needle: str) -> str | None:
@@ -225,7 +219,9 @@ class FakeLongitudinalChat:
 
     def _verification(self, prompt: str) -> str:
         statement_match = _STATEMENT_RE.search(prompt)
-        statement = statement_match.group("statement").strip() if statement_match else ""
+        statement = (
+            statement_match.group("statement").strip() if statement_match else ""
+        )
         return json.dumps(
             {
                 "decision": "abandon",
@@ -298,6 +294,83 @@ def _check_inside_data(path: Path) -> None:
         raise ValueError("evaluation must never read or write data/")
 
 
+def _memory_importance(memory: dict[str, Any]) -> float:
+    try:
+        return float(memory.get("importance") or 0.0)
+    except TypeError, ValueError:
+        return 0.0
+
+
+def _rank_source_memories(
+    memories: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    ordered = sorted(memories, key=lambda item: str(item.get("id") or ""))
+    return sorted(
+        ordered,
+        key=lambda item: (
+            _memory_importance(item),
+            str(item.get("updated_at") or item.get("happened_at") or ""),
+        ),
+        reverse=True,
+    )
+
+
+def _source_scenario(
+    store: DreamingStore,
+) -> tuple[list[tuple[str, float, str | None, list[str], str | None]], str, str]:
+    """Build events from existing active memories instead of the Miso fixture."""
+    active = [
+        memory
+        for memory in store.memory_snapshot()
+        if memory.get("id")
+        and str(memory.get("content") or "").strip()
+        and memory.get("lifecycle_state") not in ("merged", "rolled_back", "dormant")
+    ]
+    if not active:
+        raise ValueError(
+            "source database has no active memories to build an evaluation "
+            "scenario from"
+        )
+    ranked = _rank_source_memories(active)
+    core_memory = next(
+        (memory for memory in ranked if memory.get("core_kind")),
+        ranked[0],
+    )
+    core_target_id = str(core_memory["id"])
+    core_expected_content = str(core_memory["content"])
+
+    event_sources = [
+        memory for memory in ranked if str(memory["id"]) != core_target_id
+    ] or [core_memory]
+    seen_contents: set[str] = set()
+    chosen: list[dict[str, Any]] = []
+    for memory in event_sources:
+        content = str(memory["content"]).strip()
+        if content in seen_contents:
+            continue
+        seen_contents.add(content)
+        chosen.append(memory)
+        if len(chosen) >= 3:
+            break
+    if not chosen:
+        raise ValueError("source database has no memories usable as evaluation events")
+
+    events = []
+    for memory in chosen:
+        content = str(memory["content"]).strip()
+        importance = _memory_importance(memory) or 2.0
+        events.append(
+            (
+                content,
+                importance,
+                memory.get("topic"),
+                list(memory.get("keywords") or ()),
+                memory.get("with_whom"),
+            )
+        )
+    return events, core_target_id, core_expected_content
+
+
 def _evaluate_scenario(
     path: Path,
     *,
@@ -305,57 +378,69 @@ def _evaluate_scenario(
     chat_fn: Callable[..., object],
     rounds: int,
     strict_scenario: bool = True,
+    use_source_memories: bool = False,
 ) -> tuple[tuple[str, ...], tuple[EvaluationCheck, ...]]:
     base_time = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
     clock = {"now": base_time}
     run_ids: list[str] = []
     core_target_id: str | None = None
+    core_expected_content = "User's sister Mia lives in Kyoto."
     memory = Memory(path, clock=lambda: clock["now"])
     try:
-        core_target_id = memory.remember(
-            "User's sister Mia lives in Kyoto.",
-            topic="family",
-            keywords=["Mia", "sister"],
-            happened_at=(base_time - timedelta(days=1)).isoformat(),
-        )
-        # A low-value, very old ordinary memory should decay to dormant.
-        memory.remember(
-            "User once saw a bus.",
-            topic="trivia",
-            happened_at=(base_time - timedelta(days=500)).isoformat(),
-        )
         with ExperienceQueue(memory, clock=lambda: clock["now"]) as queue:
             with DreamingStore(path, clock=lambda: clock["now"]) as store:
+                if use_source_memories:
+                    events, core_target_id, core_expected_content = _source_scenario(
+                        store
+                    )
+                else:
+                    core_target_id = memory.remember(
+                        "User's sister Mia lives in Kyoto.",
+                        topic="family",
+                        keywords=["Mia", "sister"],
+                        happened_at=(base_time - timedelta(days=1)).isoformat(),
+                    )
+                    # A low-value, very old ordinary memory should decay.
+                    memory.remember(
+                        "User once saw a bus.",
+                        topic="trivia",
+                        happened_at=(base_time - timedelta(days=500)).isoformat(),
+                    )
+                    events = [
+                        (
+                            "User adopted a cat named Miso.",
+                            2.5,
+                            "pets",
+                            ["Miso", "cat"],
+                            None,
+                        ),
+                        (
+                            "User learned Miso is actually a dog, not a cat.",
+                            2.0,
+                            "pets",
+                            ["Miso", "dog"],
+                            None,
+                        ),
+                        (
+                            "User took Miso for a walk in the park.",
+                            1.5,
+                            "pets",
+                            ["Miso", "park"],
+                            None,
+                        ),
+                    ]
                 if not strict_scenario and core_target_id is not None:
                     # Real-model runs should not fail merely because the model
                     # did not emit a scripted core proposal; the user-pinned
                     # protection path is deterministic and still tests decay.
-                    store.mark_core_memory(
-                        core_target_id,
-                        kind="user_pinned",
-                        reason="evaluation scenario important memory",
-                        now=base_time.isoformat(),
-                    )
-                events = [
-                    (
-                        "User adopted a cat named Miso.",
-                        2.5,
-                        "pets",
-                        ["Miso", "cat"],
-                    ),
-                    (
-                        "User learned Miso is actually a dog, not a cat.",
-                        2.0,
-                        "pets",
-                        ["Miso", "dog"],
-                    ),
-                    (
-                        "User took Miso for a walk in the park.",
-                        1.5,
-                        "pets",
-                        ["Miso", "park"],
-                    ),
-                ]
+                    core_record = store.get_memory_record(core_target_id)
+                    if core_record is not None and not core_record.get("core_kind"):
+                        store.mark_core_memory(
+                            core_target_id,
+                            kind="user_pinned",
+                            reason="evaluation scenario important memory",
+                            now=base_time.isoformat(),
+                        )
                 run_prefix = f"longitudinal-{uuid.uuid4().hex[:8]}"
                 budget = ReflectionBudget(min_rounds=1, max_rounds=2)
                 with Dreaming(
@@ -368,9 +453,13 @@ def _evaluate_scenario(
                     store=store,
                 ) as dreaming:
                     for index in range(rounds):
-                        content, importance, topic, keywords = events[
-                            index % len(events)
-                        ]
+                        (
+                            content,
+                            importance,
+                            topic,
+                            keywords,
+                            with_whom,
+                        ) = events[index % len(events)]
                         clock["now"] = base_time + timedelta(days=120 * index)
                         queue.enqueue(
                             content,
@@ -379,6 +468,7 @@ def _evaluate_scenario(
                             timestamp=clock["now"].isoformat(),
                             topic=topic,
                             keywords=keywords,
+                            with_whom=with_whom,
                         )
                         run_id = f"{run_prefix}-{index + 1}"
                         result = dreaming.run_once(run_id=run_id)
@@ -392,6 +482,7 @@ def _evaluate_scenario(
                 checks = _collect_checks(
                     store,
                     core_target_id=core_target_id,
+                    core_expected_content=core_expected_content,
                     run_ids=run_ids,
                     strict_scenario=strict_scenario,
                 )
@@ -404,6 +495,7 @@ def _collect_checks(
     store: DreamingStore,
     *,
     core_target_id: str | None,
+    core_expected_content: str = "User's sister Mia lives in Kyoto.",
     run_ids: list[str],
     strict_scenario: bool = True,
 ) -> tuple[EvaluationCheck, ...]:
@@ -425,7 +517,7 @@ def _collect_checks(
                 core
                 and core.get("core_kind")
                 and core.get("lifecycle_state") == "active"
-                and core.get("content") == "User's sister Mia lives in Kyoto."
+                and core.get("content") == core_expected_content
             ),
             f"core record={core.get('lifecycle_state') if core else None}, "
             f"core_kind={core.get('core_kind') if core else None}",
@@ -449,14 +541,12 @@ def _collect_checks(
         fresh_knowledge_ids = {
             version.memory_id
             for version in all_versions
-            if version.dreaming_run_id in run_ids
-            and version.previous_content is None
+            if version.dreaming_run_id in run_ids and version.previous_content is None
         }
         knowledge = [
             item
             for item in memories.values()
-            if item.get("type") == "knowledge"
-            and item["id"] in fresh_knowledge_ids
+            if item.get("type") == "knowledge" and item["id"] in fresh_knowledge_ids
         ]
         checks.append(
             EvaluationCheck(
@@ -585,7 +675,9 @@ def _collect_checks(
     )
 
     runs = {run["id"]: run for run in store.list_runs(status="completed")}
-    checkpoints = [int(runs[rid].get("output_checkpoint") or 0) for rid in run_ids if rid in runs]
+    checkpoints = [
+        int(runs[rid].get("output_checkpoint") or 0) for rid in run_ids if rid in runs
+    ]
     monotonic = all(
         left <= right for left, right in zip(checkpoints, checkpoints[1:])
     ) and len(checkpoints) == len(run_ids)
@@ -608,12 +700,18 @@ def run_longitudinal_evaluation(
     rounds: int = 3,
     db_path: str | Path | None = None,
     source_db: str | Path | None = None,
+    use_source_memories: bool | None = None,
 ) -> LongitudinalReport:
     """Run the reproducible longitudinal evaluation on a temporary store.
 
     ``source_db`` is only ever read to copy into a working path; the source
     file is never opened for writing. ``db_path`` is the destination working
     path when given and may not live under ``data/``.
+
+    ``use_source_memories`` builds the evaluation events from existing active
+    memories in the copied database instead of injecting the Miso fixture.
+    When left as ``None`` it is enabled automatically for non-fake modes with
+    a ``source_db``; fake mode keeps the deterministic scripted scenario.
     """
     if rounds < 2:
         raise ValueError("longitudinal evaluation needs at least 2 rounds")
@@ -642,6 +740,10 @@ def run_longitudinal_evaluation(
             raise ValueError("db_path must not be the same file as source_db")
 
     strict_scenario = mode == "fake"
+    if use_source_memories is None:
+        use_source_memories = source is not None and mode != "fake"
+    if use_source_memories and source is None:
+        raise ValueError("use_source_memories requires source_db")
     if destination is not None:
         if source is not None:
             destination.parent.mkdir(parents=True, exist_ok=True)
@@ -654,6 +756,7 @@ def run_longitudinal_evaluation(
             chat_fn=chat_fn,
             rounds=rounds,
             strict_scenario=strict_scenario,
+            use_source_memories=bool(use_source_memories),
         )
         return LongitudinalReport(mode, rounds, run_ids, checks)
 
@@ -667,6 +770,7 @@ def run_longitudinal_evaluation(
             chat_fn=chat_fn,
             rounds=rounds,
             strict_scenario=strict_scenario,
+            use_source_memories=bool(use_source_memories),
         )
     return LongitudinalReport(mode, rounds, run_ids, checks)
 
@@ -695,6 +799,13 @@ def main(argv: list[str] | None = None) -> int:
         help="Existing memory SQLite file to copy before evaluating; "
         "the source is never modified.",
     )
+    parser.add_argument(
+        "--from-source",
+        action="store_true",
+        default=None,
+        help="Use existing memories from --source-db as evaluation events "
+        "instead of the built-in Miso fixture (auto for --mode real).",
+    )
     parser.add_argument("--json", action="store_true", help="Print JSON report.")
     args = parser.parse_args(argv)
     report = run_longitudinal_evaluation(
@@ -702,6 +813,7 @@ def main(argv: list[str] | None = None) -> int:
         rounds=args.rounds,
         db_path=args.db,
         source_db=args.source_db,
+        use_source_memories=args.from_source,
     )
     if args.json:
         print(json.dumps(report.to_dict(), ensure_ascii=False, indent=2))

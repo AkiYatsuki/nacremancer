@@ -11,6 +11,7 @@ from brain.memory import Memory
 from brain.memory.dreaming import ExperienceQueue
 from brain.memory.dreaming.evaluation import (
     FakeLongitudinalChat,
+    _events_from_prompt,
     main,
     run_longitudinal_evaluation,
 )
@@ -63,9 +64,7 @@ def test_injectable_model_is_supported_and_failures_are_diagnostic():
 
         return Response(content)
 
-    report = run_longitudinal_evaluation(
-        mode="injected", chat_fn=empty_chat, rounds=2
-    )
+    report = run_longitudinal_evaluation(mode="injected", chat_fn=empty_chat, rounds=2)
     assert calls["n"] >= 2
     assert not report.ok
     failed = [check for check in report.checks if not check.passed]
@@ -142,9 +141,7 @@ def test_source_db_is_copied_and_never_modified(tmp_path):
         memory.close()
     before = source.read_bytes()
 
-    report = run_longitudinal_evaluation(
-        mode="fake", rounds=2, source_db=source
-    )
+    report = run_longitudinal_evaluation(mode="fake", rounds=2, source_db=source)
     assert report.ok, report.to_text()
     assert source.read_bytes() == before
 
@@ -184,9 +181,77 @@ def test_source_db_cli_option_works(tmp_path, capsys):
     assert source.read_bytes() == before
 
 
+def test_source_memories_replace_fixture_events(tmp_path):
+    source = tmp_path / "source.sqlite3"
+    memory = Memory(source)
+    try:
+        memory.remember("User works as a nurse.", topic="work")
+        memory.remember("User likes hiking in the mountains.", topic="hobby")
+        memory.remember("User's sister Lin lives in Osaka.", topic="family")
+        memory.remember("User drinks coffee every morning.", topic="routine")
+    finally:
+        memory.close()
+    before = source.read_bytes()
+    prompts: list[str] = []
+
+    def capture_chat(**kwargs):
+        prompt = kwargs["messages"][0]["content"]
+        prompts.append(prompt)
+        if "consolidate Ani's long-term memory" in prompt:
+            content = json.dumps({"knowledge": []})
+        elif "exploring Ani's experiences" in prompt:
+            content = json.dumps(
+                {"associations": [], "hypotheses": [], "open_questions": []}
+            )
+        else:
+            content = json.dumps({"decision": "abandon", "statement": ""})
+
+        class Message:
+            def __init__(self, text):
+                self.content = text
+
+        class Response:
+            def __init__(self, text):
+                self.message = Message(text)
+
+        return Response(content)
+
+    report = run_longitudinal_evaluation(
+        mode="injected",
+        chat_fn=capture_chat,
+        rounds=2,
+        source_db=source,
+    )
+    assert prompts
+    event_contents = [
+        content for prompt in prompts for _, content in _events_from_prompt(prompt)
+    ]
+    seeded = [
+        "User works as a nurse.",
+        "User likes hiking in the mountains.",
+        "User's sister Lin lives in Osaka.",
+        "User drinks coffee every morning.",
+    ]
+    assert event_contents
+    assert all(content in seeded for content in event_contents)
+    assert all("Miso" not in content for content in event_contents)
+    assert len(set(event_contents)) >= 2
+    retention = next(
+        check for check in report.checks if check.name == "long_term_important_retained"
+    )
+    assert retention.passed, retention.detail
+    assert source.read_bytes() == before
+
+
+def test_source_memory_mode_requires_source_db():
+    with pytest.raises(ValueError):
+        run_longitudinal_evaluation(mode="injected", use_source_memories=True)
+
+
 def test_prompts_stay_within_small_model_context_with_many_memories():
     from brain.memory.dreaming.consolidation import build_consolidation_prompt
     from brain.memory.dreaming.exploration import build_exploration_prompt
+    from brain.memory.dreaming.models import Hypothesis
     from brain.memory.dreaming.relationship_proposal import (
         build_relationship_proposal_prompt,
     )
@@ -194,7 +259,6 @@ def test_prompts_stay_within_small_model_context_with_many_memories():
         build_verification_prompt,
         estimate_tokens,
     )
-    from brain.memory.dreaming.models import Hypothesis
 
     memories = [
         {
