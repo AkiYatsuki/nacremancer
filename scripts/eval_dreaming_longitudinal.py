@@ -9,8 +9,8 @@ Both a deterministic fake model and a real model (or any injected callable)
 are supported. By default it uses a ``TemporaryDirectory`` and never touches
 ``data/``. Run standalone with::
 
-    python -m brain.memory.dreaming.evaluation --mode fake
-    python -m brain.memory.dreaming.evaluation --mode real
+    python scripts/eval_dreaming_longitudinal.py --mode fake
+    python scripts/eval_dreaming_longitudinal.py --mode real
 """
 
 from __future__ import annotations
@@ -19,6 +19,7 @@ import argparse
 import json
 import re
 import shutil
+import sys
 import tempfile
 import uuid
 from collections import defaultdict
@@ -28,7 +29,11 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from brain.memory import Memory
+_ROOT = Path(__file__).resolve().parent.parent
+if str(_ROOT) not in sys.path:
+    sys.path.insert(0, str(_ROOT))
+
+from brain.memory import Memory  # noqa: E402
 from brain.memory.dreaming.consolidation import MEMORY_CHANGE_OPERATIONS
 from brain.memory.dreaming.forgetting import ForgettingPolicy
 from brain.memory.dreaming.queue import ExperienceQueue

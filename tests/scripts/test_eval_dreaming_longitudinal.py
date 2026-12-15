@@ -9,7 +9,7 @@ import pytest
 
 from brain.memory import Memory
 from brain.memory.dreaming import ExperienceQueue
-from brain.memory.dreaming.evaluation import (
+from scripts.eval_dreaming_longitudinal import (
     FakeLongitudinalChat,
     _events_from_prompt,
     main,

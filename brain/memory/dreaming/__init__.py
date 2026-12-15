@@ -123,7 +123,6 @@ __all__ = [
     "CoreMemoryProposal",
     "CoreMemoryProtectedError",
     "DreamRequest",
-    "EvaluationCheck",
     "Dreaming",
     "DreamingError",
     "DreamingProposalError",
@@ -135,13 +134,11 @@ __all__ = [
     "ExperienceQueue",
     "EvidenceProfile",
     "ExplorationProposal",
-    "FakeLongitudinalChat",
     "ForegroundActivity",
     "ForgettingPolicy",
     "ForgettingReport",
     "Hypothesis",
     "KnowledgeCandidate",
-    "LongitudinalReport",
     "MEMORY_CHANGE_OPERATIONS",
     "MemoryChangeProposal",
     "MemoryDeletionNotAllowed",
@@ -172,25 +169,7 @@ __all__ = [
     "parse_relationship_update_proposals",
     "parse_verification_decision",
     "retrieve_evidence",
-    "run_longitudinal_evaluation",
     "score_memory",
     "select_memories",
     "verify_hypotheses",
 ]
-
-
-_EVALUATION_EXPORTS = {
-    "EvaluationCheck",
-    "FakeLongitudinalChat",
-    "LongitudinalReport",
-    "run_longitudinal_evaluation",
-}
-
-
-def __getattr__(name: str):
-    """Lazy-load evaluation names so ``python -m ...evaluation`` is clean."""
-    if name in _EVALUATION_EXPORTS:
-        from brain.memory.dreaming import evaluation
-
-        return getattr(evaluation, name)
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
