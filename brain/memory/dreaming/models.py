@@ -114,6 +114,8 @@ class OpenQuestion:
     id: str = ""
     dreaming_run_id: str | None = None
     created_at: str | None = None
+    reactivated_by_run_id: str | None = None
+    reactivated_at: str | None = None
 
 
 @dataclass(frozen=True)
@@ -206,6 +208,55 @@ class VerificationOutcome:
         return tuple(round_.id for round_ in self.rounds if round_.id)
 
 
+CORE_MEMORY_KINDS = ("user_pinned", "ani_proposed", "system_protected")
+CORE_MEMORY_KIND_LABELS = {
+    "user_pinned": "user-pinned",
+    "ani_proposed": "Ani-proposed",
+    "system_protected": "system-protected",
+}
+
+
+@dataclass(frozen=True)
+class CoreMemoryProposal:
+    """An Ani-proposed promotion of an existing memory to Core Memory."""
+
+    memory_id: str
+    reason: str
+    evidence_ids: tuple[str, ...] = ()
+    dreaming_run_id: str | None = None
+    status: str = "pending"
+    id: str = ""
+    created_at: str | None = None
+    decided_at: str | None = None
+
+    def as_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "memory_id": self.memory_id,
+            "dreaming_run_id": self.dreaming_run_id,
+            "reason": self.reason,
+            "evidence_ids": list(self.evidence_ids),
+            "status": self.status,
+            "created_at": self.created_at,
+            "decided_at": self.decided_at,
+        }
+
+
+@dataclass(frozen=True)
+class MemoryVersion:
+    """One immutable memory history row (including rollbacks)."""
+
+    memory_id: str
+    version: int
+    previous_content: str | None
+    new_content: str
+    change_reason: str | None
+    evidence_ids: tuple[str, ...] = ()
+    dreaming_run_id: str | None = None
+    id: str = ""
+    created_at: str | None = None
+
+
 @dataclass(frozen=True)
 class MemoryChangeProposal:
     """A proposed merge/compress/reinterpret/revise of existing memories.
@@ -291,3 +342,8 @@ class DreamingResult:
     memory_change_ids: tuple[str, ...] = ()
     staged_change_ids: tuple[str, ...] = ()
     relationship_proposal_ids: tuple[str, ...] = ()
+    core_proposal_ids: tuple[str, ...] = ()
+    dormant_memory_ids: tuple[str, ...] = ()
+    reactivated_memory_ids: tuple[str, ...] = ()
+    archived_evidence_ids: tuple[str, ...] = ()
+    reactivated_question_ids: tuple[str, ...] = ()

@@ -6,7 +6,11 @@ import json
 from collections.abc import Iterable
 from typing import Any
 
-from brain.memory.dreaming.models import KnowledgeCandidate, MemoryChangeProposal
+from brain.memory.dreaming.models import (
+    CoreMemoryProposal,
+    KnowledgeCandidate,
+    MemoryChangeProposal,
+)
 
 MEMORY_CHANGE_OPERATIONS = ("merge", "compress", "reinterpret", "revise")
 #: Changes at/above this confidence and not marked disputed auto-commit;
@@ -68,6 +72,12 @@ def build_consolidation_prompt(snapshot: dict[str, Any]) -> str:
         '- Do not invent ids. Never rewrite raw experience events.\n'
         "- If no existing memory needs changing, omit memory_changes or return "
         "an empty list.\n\n"
+        "You may also propose CORE MEMORY promotions in "
+        '"core_memory_proposals": [ ... ]. Each item needs an existing '
+        "memory_id, a non-empty reason, and evidence_ids citing NEW event ids "
+        "and/or existing memory ids. Ani-proposed core promotions stay pending "
+        "until accepted; user-pinned and system-protected promotions are not "
+        "invented by the model.\n\n"
         "Schema example:\n"
         '{"knowledge": [{"content": "User adopted a cat named Miso.", '
         '"evidence_event_ids": ["evt-1"], "confidence": 0.9, '
@@ -216,6 +226,60 @@ def _parse_knowledge(
             )
         )
     return candidates
+
+
+def parse_core_memory_proposals(
+    raw: str | dict[str, Any],
+    *,
+    valid_memory_ids: Iterable[str],
+    valid_event_ids: Iterable[str],
+) -> list[CoreMemoryProposal]:
+    """Parse Ani-proposed Core Memory promotions (never auto-accepted)."""
+    obj = _load_json_object(raw)
+    if "core_memory_proposals" not in obj:
+        return []
+    items = obj["core_memory_proposals"]
+    if not isinstance(items, list):
+        raise DreamingProposalError("'core_memory_proposals' must be a list")
+    valid_memories = {str(item) for item in valid_memory_ids}
+    valid_events = {str(item) for item in valid_event_ids}
+    valid_refs = valid_memories | valid_events
+    proposals: list[CoreMemoryProposal] = []
+    seen: set[tuple[str, str]] = set()
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        memory_id = item.get("memory_id", item.get("target_memory_id"))
+        if not isinstance(memory_id, str) or memory_id.strip() not in valid_memories:
+            continue
+        memory_id = memory_id.strip()
+        reason = item.get("reason", item.get("change_reason"))
+        if not isinstance(reason, str) or not reason.strip():
+            continue
+        raw_refs = item.get("evidence_ids", item.get("evidence_event_ids", ()))
+        if isinstance(raw_refs, str):
+            raw_refs = [raw_refs]
+        if not isinstance(raw_refs, (list, tuple)):
+            continue
+        evidence_ids: list[str] = []
+        for ref in raw_refs:
+            text = str(ref).strip()
+            if text in valid_refs and text not in evidence_ids:
+                evidence_ids.append(text)
+        if not evidence_ids:
+            continue
+        key = (memory_id, " ".join(reason.lower().split()))
+        if key in seen:
+            continue
+        seen.add(key)
+        proposals.append(
+            CoreMemoryProposal(
+                memory_id=memory_id,
+                reason=reason.strip(),
+                evidence_ids=tuple(evidence_ids),
+            )
+        )
+    return proposals
 
 
 def _clean_string_list(raw: Any) -> tuple[str, ...]:

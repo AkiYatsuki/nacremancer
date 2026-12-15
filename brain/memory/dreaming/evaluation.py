@@ -1,0 +1,583 @@
+"""Longitudinal Wake -> Dreaming acceptance evaluation (#63).
+
+Runs several Wake/Dreaming rounds on a temporary store and checks that Ani
+retains important experiences, forms new knowledge, revises old judgments,
+does not repeat invalid hypotheses, reactivates old open questions, and keeps
+every change traceable to a Run, evidence and version history.
+
+Both a deterministic fake model and a real model (or any injected callable)
+are supported. By default it uses a ``TemporaryDirectory`` and never touches
+``data/``. Run standalone with::
+
+    python -m brain.memory.dreaming.evaluation --mode fake
+    python -m brain.memory.dreaming.evaluation --mode real
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import tempfile
+from collections.abc import Callable
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+from brain.memory import DEFAULT_DB_PATH, Memory
+from brain.memory.dreaming.forgetting import ForgettingPolicy
+from brain.memory.dreaming.queue import ExperienceQueue
+from brain.memory.dreaming.run import Dreaming
+from brain.memory.dreaming.store import DreamingStore
+from brain.memory.dreaming.verification import ReflectionBudget
+from config.models import LLM
+
+_EARLY_EVENT_LINE_RE = re.compile(
+    r"^- id=(?P<id>[^\s|]+) \| time=[^|]+ \| importance=[^|]+ \| "
+    r"(?P<content>.+)$",
+    re.MULTILINE,
+)
+_LATE_EVENT_LINE_RE = re.compile(
+    r"^- event_id=(?P<id>[^\s|]+) \| time=[^|]+ \| importance=[^|]+ \| "
+    r"(?P<content>.+)$",
+    re.MULTILINE,
+)
+_EARLY_MEMORY_LINE_RE = re.compile(
+    r"^- id=(?P<id>[^\s|]+) \| version=[^|]+ \| (?P<content>.+)$",
+    re.MULTILINE,
+)
+_LATE_MEMORY_LINE_RE = re.compile(
+    r"^- memory_id=(?P<id>[^\s|]+) \| topic=[^|]* \| (?P<content>.+)$",
+    re.MULTILINE,
+)
+_STATEMENT_RE = re.compile(r"^- statement=(?P<statement>.+)$", re.MULTILINE)
+
+
+class _Message:
+    def __init__(self, content: str) -> None:
+        self.content = content
+
+
+class _Response:
+    def __init__(self, content: str) -> None:
+        self.message = _Message(content)
+
+
+def _events_from_prompt(prompt: str) -> list[tuple[str, str]]:
+    matches = list(_EARLY_EVENT_LINE_RE.finditer(prompt))
+    if not matches:
+        matches = list(_LATE_EVENT_LINE_RE.finditer(prompt))
+    return [
+        (match.group("id"), match.group("content").strip())
+        for match in matches
+    ]
+
+
+def _memories_from_prompt(prompt: str) -> list[tuple[str, str]]:
+    matches = list(_EARLY_MEMORY_LINE_RE.finditer(prompt))
+    if not matches:
+        matches = list(_LATE_MEMORY_LINE_RE.finditer(prompt))
+    return [
+        (match.group("id"), match.group("content").strip())
+        for match in matches
+    ]
+
+
+def _find_id(items: list[tuple[str, str]], needle: str) -> str | None:
+    for item_id, content in items:
+        if needle.lower() in content.lower():
+            return item_id
+    return None
+
+
+class FakeLongitudinalChat:
+    """Deterministic scripted model for the longitudinal evaluation scenario."""
+
+    def __init__(self) -> None:
+        self.calls: list[dict[str, Any]] = []
+
+    def __call__(self, **kwargs):
+        self.calls.append(kwargs)
+        prompt = kwargs["messages"][0]["content"]
+        if "You consolidate Ani's long-term memory" in prompt:
+            content = self._consolidation(prompt)
+        elif "You are exploring Ani's experiences" in prompt:
+            content = self._exploration(prompt)
+        elif "You are verifying a tentative Hypothesis" in prompt:
+            content = self._verification(prompt)
+        else:
+            content = json.dumps({}, ensure_ascii=False)
+        return _Response(content)
+
+    def _consolidation(self, prompt: str) -> str:
+        events = _events_from_prompt(prompt)
+        memories = _memories_from_prompt(prompt)
+        knowledge: list[dict[str, Any]] = []
+        changes: list[dict[str, Any]] = []
+        core_proposals: list[dict[str, Any]] = []
+        for event_id, content in events:
+            if "adopted a cat named Miso" in content:
+                knowledge.append(
+                    {
+                        "content": "User adopted a cat named Miso.",
+                        "evidence_event_ids": [event_id],
+                        "confidence": 0.9,
+                        "topic": "pets",
+                        "keywords": ["Miso", "cat"],
+                    }
+                )
+                sister_id = _find_id(memories, "sister Mia")
+                if sister_id:
+                    core_proposals.append(
+                        {
+                            "memory_id": sister_id,
+                            "reason": "Mia is central to the user's long-term life.",
+                            "evidence_ids": [event_id],
+                        }
+                    )
+            if "Miso is actually a dog" in content:
+                miso_id = _find_id(memories, "Miso")
+                if miso_id:
+                    changes.append(
+                        {
+                            "operation": "revise",
+                            "target_memory_ids": [miso_id],
+                            "proposed_content": "User adopted a pet named Miso.",
+                            "change_reason": "User corrected what kind of pet Miso is",
+                            "evidence_ids": [event_id],
+                            "confidence": 0.92,
+                            "disputed": False,
+                        }
+                    )
+            if "walk in the park" in content:
+                knowledge.append(
+                    {
+                        "content": "User walks Miso in the park.",
+                        "evidence_event_ids": [event_id],
+                        "confidence": 0.85,
+                        "topic": "pets",
+                        "keywords": ["Miso", "park"],
+                    }
+                )
+        return json.dumps(
+            {
+                "knowledge": knowledge,
+                "memory_changes": changes,
+                "core_memory_proposals": core_proposals,
+            },
+            ensure_ascii=False,
+        )
+
+    def _exploration(self, prompt: str) -> str:
+        events = _events_from_prompt(prompt)
+        hypotheses: list[dict[str, Any]] = []
+        questions: list[dict[str, Any]] = []
+        for event_id, content in events:
+            if "adopted a cat named Miso" in content:
+                hypotheses.append(
+                    {
+                        "statement": "User may prefer cats over dogs.",
+                        "confidence": 0.4,
+                        "supporting_evidence_ids": [event_id],
+                        "topic": "pets",
+                    }
+                )
+                questions.append(
+                    {
+                        "question": "Will Miso get along with Mia?",
+                        "related_evidence_ids": [event_id],
+                        "current_hypothesis": "Miso and Mia may become companions.",
+                        "topic": "pets",
+                    }
+                )
+            if "Miso is actually a dog" in content:
+                # Intentionally repeats the previously abandoned hypothesis; the
+                # acceptance run must not store it again.
+                hypotheses.append(
+                    {
+                        "statement": "User may prefer cats over dogs.",
+                        "confidence": 0.4,
+                        "supporting_evidence_ids": [event_id],
+                        "topic": "pets",
+                    }
+                )
+                questions.append(
+                    {
+                        "question": "Is Miso a cat or a dog?",
+                        "related_evidence_ids": [event_id],
+                        "current_hypothesis": "Miso's species was corrected.",
+                        "topic": "pets",
+                    }
+                )
+        return json.dumps(
+            {
+                "associations": [],
+                "hypotheses": hypotheses,
+                "open_questions": questions,
+            },
+            ensure_ascii=False,
+        )
+
+    def _verification(self, prompt: str) -> str:
+        statement_match = _STATEMENT_RE.search(prompt)
+        statement = statement_match.group("statement").strip() if statement_match else ""
+        return json.dumps(
+            {
+                "decision": "abandon",
+                "statement": statement,
+                "confidence": 0.1,
+                "supporting_evidence_ids": [],
+                "contradicting_evidence_ids": [],
+                "related_memory_ids": [],
+                "question": None,
+                "rationale": "A single observation is not enough to infer a preference.",
+                "continue_reflection": False,
+                "prediction_validated": False,
+                "search_query": "",
+                "counter_query": "",
+            },
+            ensure_ascii=False,
+        )
+
+
+@dataclass(frozen=True)
+class EvaluationCheck:
+    name: str
+    passed: bool
+    detail: str
+
+
+@dataclass(frozen=True)
+class LongitudinalReport:
+    mode: str
+    rounds: int
+    run_ids: tuple[str, ...]
+    checks: tuple[EvaluationCheck, ...]
+
+    @property
+    def ok(self) -> bool:
+        return all(check.passed for check in self.checks)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "mode": self.mode,
+            "rounds": self.rounds,
+            "ok": self.ok,
+            "run_ids": list(self.run_ids),
+            "checks": [
+                {
+                    "name": check.name,
+                    "passed": check.passed,
+                    "detail": check.detail,
+                }
+                for check in self.checks
+            ],
+        }
+
+    def to_text(self) -> str:
+        lines = [
+            f"Longitudinal Dreaming evaluation ({self.mode}, {self.rounds} rounds)"
+            f" -> {'PASS' if self.ok else 'FAIL'}",
+            f"runs: {', '.join(self.run_ids)}",
+        ]
+        for check in self.checks:
+            mark = "PASS" if check.passed else "FAIL"
+            lines.append(f"[{mark}] {check.name}: {check.detail}")
+        return "\n".join(lines)
+
+
+def _check_inside_data(path: Path) -> None:
+    resolved = path.resolve()
+    data_root = (Path.cwd() / "data").resolve()
+    if resolved == data_root or data_root in resolved.parents:
+        raise ValueError("evaluation must never read or write data/")
+
+
+def _evaluate_scenario(
+    path: Path,
+    *,
+    mode: str,
+    chat_fn: Callable[..., object],
+    rounds: int,
+) -> tuple[tuple[str, ...], tuple[EvaluationCheck, ...]]:
+    base_time = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+    clock = {"now": base_time}
+    run_ids: list[str] = []
+    core_target_id: str | None = None
+    memory = Memory(path, clock=lambda: clock["now"])
+    try:
+        core_target_id = memory.remember(
+            "User's sister Mia lives in Kyoto.",
+            topic="family",
+            keywords=["Mia", "sister"],
+            happened_at=(base_time - timedelta(days=1)).isoformat(),
+        )
+        # A low-value, very old ordinary memory should decay to dormant.
+        memory.remember(
+            "User once saw a bus.",
+            topic="trivia",
+            happened_at=(base_time - timedelta(days=500)).isoformat(),
+        )
+        with ExperienceQueue(memory, clock=lambda: clock["now"]) as queue:
+            with DreamingStore(path, clock=lambda: clock["now"]) as store:
+                events = [
+                    (
+                        "User adopted a cat named Miso.",
+                        2.5,
+                        "pets",
+                        ["Miso", "cat"],
+                    ),
+                    (
+                        "User learned Miso is actually a dog, not a cat.",
+                        2.0,
+                        "pets",
+                        ["Miso", "dog"],
+                    ),
+                    (
+                        "User took Miso for a walk in the park.",
+                        1.5,
+                        "pets",
+                        ["Miso", "park"],
+                    ),
+                ]
+                budget = ReflectionBudget(min_rounds=1, max_rounds=2)
+                with Dreaming(
+                    memory,
+                    chat_fn=chat_fn,
+                    model=LLM,
+                    clock=lambda: clock["now"],
+                    reflection_budget=budget,
+                    forgetting_policy=ForgettingPolicy(),
+                    store=store,
+                ) as dreaming:
+                    for index in range(rounds):
+                        content, importance, topic, keywords = events[
+                            index % len(events)
+                        ]
+                        clock["now"] = base_time + timedelta(days=120 * index)
+                        queue.enqueue(
+                            content,
+                            importance=importance,
+                            source_id=f"wake-{index}",
+                            timestamp=clock["now"].isoformat(),
+                            topic=topic,
+                            keywords=keywords,
+                        )
+                        run_id = f"longitudinal-{index + 1}"
+                        result = dreaming.run_once(run_id=run_id)
+                        run_ids.append(run_id)
+                        if index == 0:
+                            for proposal_id in result.core_proposal_ids:
+                                store.accept_core_memory_proposal(
+                                    proposal_id,
+                                    decided_at=clock["now"].isoformat(),
+                                )
+                checks = _collect_checks(
+                    store,
+                    core_target_id=core_target_id,
+                    run_ids=run_ids,
+                )
+                return tuple(run_ids), checks
+    finally:
+        memory.close()
+
+
+def _collect_checks(
+    store: DreamingStore,
+    *,
+    core_target_id: str | None,
+    run_ids: list[str],
+) -> tuple[EvaluationCheck, ...]:
+    checks: list[EvaluationCheck] = []
+    memories = {item["id"]: item for item in store.memory_snapshot()}
+    all_versions = []
+    for memory_id in memories:
+        all_versions.extend(store.memory_versions_for(memory_id))
+    hypotheses = store.list_hypotheses()
+    questions = store.list_open_questions()
+    changes = store.list_memory_changes()
+    core_proposals = store.list_core_memory_proposals()
+
+    core = memories.get(core_target_id or "")
+    checks.append(
+        EvaluationCheck(
+            "long_term_important_retained",
+            bool(
+                core
+                and core.get("core_kind")
+                and core.get("lifecycle_state") == "active"
+                and core.get("content") == "User's sister Mia lives in Kyoto."
+            ),
+            f"core record={core.get('lifecycle_state') if core else None}, "
+            f"core_kind={core.get('core_kind') if core else None}",
+        )
+    )
+
+    knowledge = [
+        item
+        for item in memories.values()
+        if item.get("type") == "knowledge" and "Miso" in str(item.get("content"))
+    ]
+    checks.append(
+        EvaluationCheck(
+            "new_knowledge_formed",
+            bool(knowledge),
+            f"knowledge memories={[item['content'] for item in knowledge]}",
+        )
+    )
+
+    miso_id = next(
+        (item["id"] for item in memories.values() if "Miso" in str(item.get("content"))),
+        None,
+    )
+    miso_versions = store.memory_versions_for(miso_id) if miso_id else []
+    revised = [
+        version
+        for version in miso_versions
+        if version.change_reason and "revise" in version.change_reason
+    ]
+    checks.append(
+        EvaluationCheck(
+            "old_judgment_revised",
+            bool(revised) and len(miso_versions) >= 2,
+            f"versions={[(v.version, v.previous_content, v.new_content) for v in miso_versions]}",
+        )
+    )
+
+    repeated = [
+        item
+        for item in hypotheses
+        if " ".join(item.statement.lower().split())
+        == "user may prefer cats over dogs."
+    ]
+    checks.append(
+        EvaluationCheck(
+            "no_repeated_invalid_hypotheses",
+            len(repeated) == 1 and repeated[0].status == "abandoned",
+            f"matching hypotheses={[(h.id, h.status) for h in repeated]}",
+        )
+    )
+
+    reactivated = [
+        item
+        for item in questions
+        if item.status == "reactivated" and item.reactivated_by_run_id
+    ]
+    checks.append(
+        EvaluationCheck(
+            "old_question_reactivated",
+            bool(reactivated),
+            f"reactivated={[(q.id, q.status, q.reactivated_by_run_id) for q in reactivated]}",
+        )
+    )
+
+    trace_problems: list[str] = []
+    for version in all_versions:
+        if not version.dreaming_run_id or not version.evidence_ids:
+            trace_problems.append(
+                f"version {version.version} of {version.memory_id} lacks run/evidence"
+            )
+    for change in changes:
+        if not change.dreaming_run_id or not change.evidence_ids:
+            trace_problems.append(f"change {change.id} lacks run/evidence")
+    for proposal in core_proposals:
+        if not proposal.dreaming_run_id or not proposal.evidence_ids:
+            trace_problems.append(f"core proposal {proposal.id} lacks run/evidence")
+    for question in reactivated:
+        if not question.reactivated_by_run_id:
+            trace_problems.append(f"reactivated question {question.id} lacks run")
+    checks.append(
+        EvaluationCheck(
+            "all_changes_traceable",
+            not trace_problems,
+            f"versions={len(all_versions)}, changes={len(changes)}, "
+            f"core_proposals={len(core_proposals)}, problems={trace_problems}",
+        )
+    )
+
+    runs = {run["id"]: run for run in store.list_runs(status="completed")}
+    checkpoints = [int(runs[rid].get("output_checkpoint") or 0) for rid in run_ids if rid in runs]
+    monotonic = all(
+        left <= right for left, right in zip(checkpoints, checkpoints[1:])
+    ) and len(checkpoints) == len(run_ids)
+    pending = store.pending_events(since_checkpoint=0)
+    checks.append(
+        EvaluationCheck(
+            "checkpoint_monotonic_events_processed",
+            monotonic and not pending,
+            f"checkpoints={checkpoints}, pending_events={len(pending)}",
+        )
+    )
+    return tuple(checks)
+
+
+def run_longitudinal_evaluation(
+    *,
+    mode: str = "fake",
+    chat_fn: Callable[..., object] | None = None,
+    model: str = LLM,
+    rounds: int = 3,
+    db_path: str | Path | None = None,
+) -> LongitudinalReport:
+    """Run the reproducible longitudinal evaluation on a temporary store."""
+    if rounds < 2:
+        raise ValueError("longitudinal evaluation needs at least 2 rounds")
+    if mode not in ("fake", "real", "injected"):
+        raise ValueError(f"unknown evaluation mode {mode!r}")
+    if chat_fn is None:
+        if mode == "real":
+            from ollama import chat as ollama_chat
+
+            chat_fn = ollama_chat
+        else:
+            chat_fn = FakeLongitudinalChat()
+            mode = "fake" if mode == "fake" else "injected"
+    if db_path is not None:
+        path = Path(db_path)
+        _check_inside_data(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        run_ids, checks = _evaluate_scenario(
+            path, mode=mode, chat_fn=chat_fn, rounds=rounds
+        )
+        return LongitudinalReport(mode, rounds, run_ids, checks)
+
+    with tempfile.TemporaryDirectory(prefix="ani-dreaming-eval-") as tmp:
+        path = Path(tmp) / "memory.sqlite3"
+        run_ids, checks = _evaluate_scenario(
+            path, mode=mode, chat_fn=chat_fn, rounds=rounds
+        )
+    return LongitudinalReport(mode, rounds, run_ids, checks)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Run the longitudinal Wake -> Dreaming evaluation."
+    )
+    parser.add_argument(
+        "--mode",
+        choices=("fake", "real"),
+        default="fake",
+        help="fake scripted model or real configured model.",
+    )
+    parser.add_argument("--rounds", type=int, default=3)
+    parser.add_argument(
+        "--db",
+        type=Path,
+        default=None,
+        help="Optional explicit temporary DB path (data/ is rejected).",
+    )
+    parser.add_argument("--json", action="store_true", help="Print JSON report.")
+    args = parser.parse_args(argv)
+    report = run_longitudinal_evaluation(
+        mode=args.mode, rounds=args.rounds, db_path=args.db
+    )
+    if args.json:
+        print(json.dumps(report.to_dict(), ensure_ascii=False, indent=2))
+    else:
+        print(report.to_text())
+    return 0 if report.ok else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

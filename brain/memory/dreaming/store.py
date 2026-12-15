@@ -17,8 +17,15 @@ from pathlib import Path
 from typing import Any
 
 from brain.memory.dreaming.consolidation import AUTO_COMMIT_MIN_CONFIDENCE
+from brain.memory.dreaming.forgetting import (
+    ForgettingPolicy,
+    ForgettingReport,
+    apply_forgetting_in_txn,
+)
 from brain.memory.dreaming.models import (
+    CORE_MEMORY_KINDS,
     Association,
+    CoreMemoryProposal,
     DreamingResult,
     DreamRequest,
     EvidenceProfile,
@@ -27,6 +34,7 @@ from brain.memory.dreaming.models import (
     Hypothesis,
     KnowledgeCandidate,
     MemoryChangeProposal,
+    MemoryVersion,
     OpenQuestion,
     RelationshipUpdateProposal,
     VerificationOutcome,
@@ -37,6 +45,18 @@ from brain.memory.store import open_connection
 
 class StaleRunError(RuntimeError):
     """Snapshot input checkpoint or events were already consumed."""
+
+
+class CoreMemoryProtectedError(PermissionError):
+    """Dreaming may reinterpret Core Memory but never delete or downgrade it."""
+
+
+class MemoryDeletionNotAllowed(PermissionError):
+    """v0.1 never performs irreversible automatic memory deletion."""
+
+
+class RollbackConflictError(RuntimeError):
+    """A later unrelated change modified the target; refusing to clobber it."""
 
 
 def _split_keywords(raw: str | None) -> tuple[str, ...]:
@@ -77,6 +97,7 @@ class DreamingStore:
         self.path = Path(path)
         self._conn = open_connection(self.path)
         self._clock = clock
+        self.last_forgetting_report = ForgettingReport()
 
     def _now(self) -> str:
         return self._clock().astimezone(timezone.utc).isoformat()
@@ -235,7 +256,9 @@ class DreamingStore:
         """Freeze current long-term memories as plain JSON-friendly dicts."""
         rows = self._conn.execute(
             "SELECT id, content, topic, keywords, with_whom, happened_at, "
-            "recorded_at, type, lifecycle_state, importance, confidence, version "
+            "recorded_at, type, lifecycle_state, importance, confidence, version, "
+            "updated_at, core_kind, core_reason, core_marked_at, dormant_since, "
+            "reactivation_count, last_accessed_at "
             "FROM memory_entries ORDER BY happened_at, recorded_at, id"
         ).fetchall()
         memories: list[dict[str, Any]] = []
@@ -255,12 +278,8 @@ class DreamingStore:
         value = row["checkpoint"] if row is not None else None
         return int(value or 0)
 
-    def get_run(self, run_id: str) -> dict[str, Any] | None:
-        row = self._conn.execute(
-            "SELECT * FROM dreaming_runs WHERE id = ?", (run_id,)
-        ).fetchone()
-        if row is None:
-            return None
+    @staticmethod
+    def _row_to_run(row: sqlite3.Row) -> dict[str, Any]:
         data = dict(row)
         for key in ("snapshot", "model_config", "resource_usage"):
             raw = data.get(key)
@@ -270,6 +289,32 @@ class DreamingStore:
                 except json.JSONDecodeError:
                     pass
         return data
+
+    def get_run(self, run_id: str) -> dict[str, Any] | None:
+        row = self._conn.execute(
+            "SELECT * FROM dreaming_runs WHERE id = ?", (run_id,)
+        ).fetchone()
+        return self._row_to_run(row) if row is not None else None
+
+    def list_runs(self, *, status: str | None = None) -> list[dict[str, Any]]:
+        params: list[Any] = []
+        where = ""
+        if status is not None:
+            where = " WHERE status = ?"
+            params.append(status)
+        rows = self._conn.execute(
+            f"SELECT * FROM dreaming_runs{where} ORDER BY started_at, rowid",
+            params,
+        ).fetchall()
+        return [self._row_to_run(row) for row in rows]
+
+    def recoverable_runs(self) -> list[dict[str, Any]]:
+        """Runs left running/failed by a crash; they can be retried safely."""
+        rows = self._conn.execute(
+            "SELECT * FROM dreaming_runs WHERE status IN ('running', 'failed') "
+            "ORDER BY started_at, rowid"
+        ).fetchall()
+        return [self._row_to_run(row) for row in rows]
 
     def create_run(
         self,
@@ -283,15 +328,40 @@ class DreamingStore:
         with self._conn:
             self._conn.execute(
                 "INSERT INTO dreaming_runs "
-                "(id, started_at, status, input_checkpoint, snapshot, model_config) "
-                "VALUES (?, ?, 'running', ?, ?, ?)",
+                "(id, started_at, status, input_checkpoint, snapshot, "
+                "model_config, stage, attempts, stage_updated_at) "
+                "VALUES (?, ?, 'running', ?, ?, ?, 'snapshot', 1, ?)",
                 (
                     run_id,
                     started_at,
                     int(input_checkpoint),
                     json.dumps(snapshot, ensure_ascii=False),
                     json.dumps(model_config or {}, ensure_ascii=False),
+                    started_at,
                 ),
+            )
+
+    def record_run_stage(
+        self, run_id: str, stage: str, *, now: str | None = None
+    ) -> None:
+        """Persist progress for crash diagnostics without advancing commits."""
+        timestamp = now or self._now()
+        with self._conn:
+            self._conn.execute(
+                "UPDATE dreaming_runs SET stage = ?, stage_updated_at = ? "
+                "WHERE id = ? AND status != 'completed'",
+                (stage, timestamp, run_id),
+            )
+
+    def begin_retry(self, run_id: str, *, now: str | None = None) -> None:
+        """Record a retry attempt; the frozen snapshot and checkpoint stay put."""
+        timestamp = now or self._now()
+        with self._conn:
+            self._conn.execute(
+                "UPDATE dreaming_runs SET status = 'running', error = NULL, "
+                "attempts = attempts + 1, stage = 'snapshot', "
+                "stage_updated_at = ? WHERE id = ? AND status != 'completed'",
+                (timestamp, run_id),
             )
 
     def mark_run_failed(self, run_id: str, *, error: str) -> None:
@@ -602,6 +672,618 @@ class DreamingStore:
                     "not pending"
                 )
         return self.get_memory_change(change_id)  # type: ignore[return-value]
+
+    # -- core memory protection, history and rollback (#59) ----------------
+
+    @staticmethod
+    def _row_to_memory_version(row: sqlite3.Row) -> MemoryVersion:
+        return MemoryVersion(
+            id=row["id"],
+            memory_id=row["memory_id"],
+            version=int(row["version"]),
+            previous_content=row["previous_content"],
+            new_content=row["new_content"],
+            change_reason=row["change_reason"],
+            evidence_ids=_json_list(row["evidence_ids"]),
+            dreaming_run_id=row["dreaming_run_id"],
+            created_at=row["created_at"],
+        )
+
+    @staticmethod
+    def _row_to_core_proposal(row: sqlite3.Row) -> CoreMemoryProposal:
+        return CoreMemoryProposal(
+            id=row["id"],
+            memory_id=row["memory_id"],
+            dreaming_run_id=row["dreaming_run_id"],
+            reason=row["reason"],
+            evidence_ids=_json_list(row["evidence_ids"]),
+            status=row["status"],
+            created_at=row["created_at"],
+            decided_at=row["decided_at"],
+        )
+
+    def get_memory_record(self, memory_id: str) -> dict[str, Any] | None:
+        row = self._conn.execute(
+            "SELECT * FROM memory_entries WHERE id = ?", (memory_id,)
+        ).fetchone()
+        if row is None:
+            return None
+        data = dict(row)
+        data["keywords"] = list(_split_keywords(data.get("keywords")))
+        return data
+
+    def mark_core_memory(
+        self,
+        memory_id: str,
+        *,
+        kind: str = "user_pinned",
+        reason: str | None = None,
+        now: str | None = None,
+    ) -> dict[str, Any]:
+        if kind not in CORE_MEMORY_KINDS:
+            raise ValueError(f"invalid core memory kind {kind!r}")
+        row = self.get_memory_record(memory_id)
+        if row is None:
+            raise KeyError(f"unknown memory {memory_id!r}")
+        timestamp = now or self._now()
+        with self._conn:
+            self._conn.execute(
+                "UPDATE memory_entries SET core_kind = ?, core_reason = ?, "
+                "core_marked_at = ? WHERE id = ?",
+                (kind, reason, timestamp, memory_id),
+            )
+        return self.get_memory_record(memory_id)  # type: ignore[return-value]
+
+    def propose_core_memory(
+        self,
+        memory_id: str,
+        *,
+        reason: str,
+        evidence_ids: tuple[str, ...] | list[str] = (),
+        dreaming_run_id: str | None = None,
+        proposal_id: str | None = None,
+        created_at: str | None = None,
+    ) -> CoreMemoryProposal:
+        if not isinstance(reason, str) or not reason.strip():
+            raise ValueError("core memory proposal needs a reason")
+        if self.get_memory_record(memory_id) is None:
+            raise KeyError(f"unknown memory {memory_id!r}")
+        proposal = CoreMemoryProposal(
+            id=proposal_id or uuid.uuid4().hex,
+            memory_id=memory_id,
+            dreaming_run_id=dreaming_run_id,
+            reason=reason.strip(),
+            evidence_ids=tuple(str(item) for item in evidence_ids),
+            status="pending",
+            created_at=created_at or self._now(),
+        )
+        with self._conn:
+            self._conn.execute(
+                "INSERT INTO core_memory_proposals "
+                "(id, memory_id, dreaming_run_id, reason, evidence_ids, "
+                "status, created_at, decided_at) "
+                "VALUES (?, ?, ?, ?, ?, 'pending', ?, NULL)",
+                (
+                    proposal.id,
+                    proposal.memory_id,
+                    proposal.dreaming_run_id,
+                    proposal.reason,
+                    json.dumps(list(proposal.evidence_ids), ensure_ascii=False),
+                    proposal.created_at,
+                ),
+            )
+        return proposal
+
+    def _insert_core_proposals_in_txn(
+        self,
+        run_id: str,
+        proposals: list[CoreMemoryProposal] | tuple[CoreMemoryProposal, ...],
+        *,
+        created_at: str,
+    ) -> None:
+        self._conn.execute(
+            "DELETE FROM core_memory_proposals WHERE dreaming_run_id = ?",
+            (run_id,),
+        )
+        valid_memories = {
+            row["id"]
+            for row in self._conn.execute(
+                "SELECT id FROM memory_entries"
+            ).fetchall()
+        }
+        seen: set[tuple[str, str]] = set()
+        for item in proposals:
+            if item.memory_id not in valid_memories:
+                continue
+            key = (item.memory_id, " ".join(item.reason.lower().split()))
+            if key in seen:
+                continue
+            seen.add(key)
+            self._conn.execute(
+                "INSERT INTO core_memory_proposals "
+                "(id, memory_id, dreaming_run_id, reason, evidence_ids, "
+                "status, created_at, decided_at) "
+                "VALUES (?, ?, ?, ?, ?, 'pending', ?, NULL)",
+                (
+                    item.id or uuid.uuid4().hex,
+                    item.memory_id,
+                    run_id,
+                    item.reason,
+                    json.dumps(list(item.evidence_ids), ensure_ascii=False),
+                    item.created_at or created_at,
+                ),
+            )
+
+    def get_core_memory_proposal(
+        self, proposal_id: str
+    ) -> CoreMemoryProposal | None:
+        row = self._conn.execute(
+            "SELECT * FROM core_memory_proposals WHERE id = ?", (proposal_id,)
+        ).fetchone()
+        return self._row_to_core_proposal(row) if row is not None else None
+
+    def list_core_memory_proposals(
+        self,
+        *,
+        status: str | None = None,
+        run_id: str | None = None,
+        memory_id: str | None = None,
+    ) -> list[CoreMemoryProposal]:
+        clauses: list[str] = []
+        params: list[Any] = []
+        if status is not None:
+            clauses.append("status = ?")
+            params.append(status)
+        if run_id is not None:
+            clauses.append("dreaming_run_id = ?")
+            params.append(run_id)
+        if memory_id is not None:
+            clauses.append("memory_id = ?")
+            params.append(memory_id)
+        where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+        rows = self._conn.execute(
+            f"SELECT * FROM core_memory_proposals{where} ORDER BY created_at, rowid",
+            params,
+        ).fetchall()
+        return [self._row_to_core_proposal(row) for row in rows]
+
+    def core_proposals_for_run(self, run_id: str) -> list[CoreMemoryProposal]:
+        return self.list_core_memory_proposals(run_id=run_id)
+
+    def accept_core_memory_proposal(
+        self, proposal_id: str, *, decided_at: str | None = None
+    ) -> CoreMemoryProposal:
+        now = decided_at or self._now()
+        with self._conn:
+            row = self._conn.execute(
+                "SELECT * FROM core_memory_proposals WHERE id = ?",
+                (proposal_id,),
+            ).fetchone()
+            if row is None:
+                raise KeyError(f"unknown core memory proposal {proposal_id!r}")
+            if row["status"] != "pending":
+                raise ValueError(
+                    f"core memory proposal {proposal_id!r} is {row['status']!r}"
+                )
+            memory = self._memory_row_in_txn(row["memory_id"])
+            if memory is None:
+                raise KeyError(f"unknown memory {row['memory_id']!r}")
+            self._conn.execute(
+                "UPDATE memory_entries SET core_kind = COALESCE(core_kind, "
+                "'ani_proposed'), core_reason = ?, core_marked_at = ? "
+                "WHERE id = ?",
+                (row["reason"], now, row["memory_id"]),
+            )
+            self._conn.execute(
+                "UPDATE core_memory_proposals SET status = 'accepted', "
+                "decided_at = ? WHERE id = ?",
+                (now, proposal_id),
+            )
+        return self.get_core_memory_proposal(proposal_id)  # type: ignore[return-value]
+
+    def reject_core_memory_proposal(
+        self, proposal_id: str, *, decided_at: str | None = None
+    ) -> CoreMemoryProposal:
+        now = decided_at or self._now()
+        with self._conn:
+            cursor = self._conn.execute(
+                "UPDATE core_memory_proposals SET status = 'rejected', "
+                "decided_at = ? WHERE id = ? AND status = 'pending'",
+                (now, proposal_id),
+            )
+            if cursor.rowcount != 1:
+                row = self._conn.execute(
+                    "SELECT status FROM core_memory_proposals WHERE id = ?",
+                    (proposal_id,),
+                ).fetchone()
+                if row is None:
+                    raise KeyError(
+                        f"unknown core memory proposal {proposal_id!r}"
+                    )
+                raise ValueError(
+                    f"core memory proposal {proposal_id!r} is {row['status']!r}"
+                )
+        return self.get_core_memory_proposal(proposal_id)  # type: ignore[return-value]
+
+    def delete_memory(self, memory_id: str) -> None:
+        """Refuse irreversible deletion (Core Memory is never deletable)."""
+        row = self.get_memory_record(memory_id)
+        if row is None:
+            raise KeyError(f"unknown memory {memory_id!r}")
+        if row.get("core_kind"):
+            raise CoreMemoryProtectedError(
+                f"core memory {memory_id!r} cannot be deleted by Dreaming"
+            )
+        raise MemoryDeletionNotAllowed(
+            "v0.1 does not perform irreversible automatic memory deletion"
+        )
+
+    def forget_memory(
+        self, memory_id: str, *, now: str | None = None
+    ) -> dict[str, Any]:
+        """Soft-forget an ordinary memory: move to dormant, archive evidence."""
+        row = self.get_memory_record(memory_id)
+        if row is None:
+            raise KeyError(f"unknown memory {memory_id!r}")
+        if row.get("core_kind"):
+            raise CoreMemoryProtectedError(
+                f"core memory {memory_id!r} is protected from forgetting"
+            )
+        timestamp = now or self._now()
+        with self._conn:
+            self._conn.execute(
+                "UPDATE memory_entries SET lifecycle_state = 'dormant', "
+                "dormant_since = ?, updated_at = ? WHERE id = ?",
+                (timestamp, timestamp, memory_id),
+            )
+            self._archive_evidence_for_memory_in_txn(memory_id, timestamp)
+        return self.get_memory_record(memory_id)  # type: ignore[return-value]
+
+    def reactivate_memory(
+        self, memory_id: str, *, now: str | None = None
+    ) -> dict[str, Any]:
+        row = self.get_memory_record(memory_id)
+        if row is None:
+            raise KeyError(f"unknown memory {memory_id!r}")
+        timestamp = now or self._now()
+        was_dormant = row.get("lifecycle_state") == "dormant"
+        with self._conn:
+            self._conn.execute(
+                "UPDATE memory_entries SET lifecycle_state = 'active', "
+                "dormant_since = NULL, last_accessed_at = ?, updated_at = ?, "
+                "reactivation_count = reactivation_count + ? WHERE id = ?",
+                (timestamp, timestamp, 1 if was_dormant else 0, memory_id),
+            )
+            self._conn.execute(
+                "UPDATE evidence SET archived = 0, archived_at = NULL "
+                "WHERE memory_id = ? AND archived = 1",
+                (memory_id,),
+            )
+        return self.get_memory_record(memory_id)  # type: ignore[return-value]
+
+    def memory_versions_for(self, memory_id: str) -> list[MemoryVersion]:
+        rows = self._conn.execute(
+            "SELECT * FROM memory_versions WHERE memory_id = ? "
+            "ORDER BY rowid",
+            (memory_id,),
+        ).fetchall()
+        return [self._row_to_memory_version(row) for row in rows]
+
+    def get_memory_version(
+        self, memory_id: str, version: int
+    ) -> MemoryVersion | None:
+        row = self._conn.execute(
+            "SELECT * FROM memory_versions WHERE memory_id = ? AND version = ? "
+            "ORDER BY rowid DESC LIMIT 1",
+            (memory_id, int(version)),
+        ).fetchone()
+        return self._row_to_memory_version(row) if row is not None else None
+
+    def rollback_memory_version(
+        self,
+        memory_id: str,
+        *,
+        to_version: int | None = None,
+        version_id: str | None = None,
+        now: str | None = None,
+    ) -> MemoryVersion:
+        """Restore a memory entry to a historical version (never raw events)."""
+        timestamp = now or self._now()
+        with self._conn:
+            if version_id is not None:
+                row = self._conn.execute(
+                    "SELECT * FROM memory_versions WHERE id = ? AND memory_id = ?",
+                    (version_id, memory_id),
+                ).fetchone()
+            elif to_version is not None:
+                row = self._conn.execute(
+                    "SELECT * FROM memory_versions WHERE memory_id = ? "
+                    "AND version = ? ORDER BY rowid DESC LIMIT 1",
+                    (memory_id, int(to_version)),
+                ).fetchone()
+            else:
+                row = None
+            if row is None:
+                raise KeyError("unknown memory version")
+            target = self._row_to_memory_version(row)
+            current = self._memory_row_in_txn(memory_id)
+            if current is None:
+                raise KeyError(f"unknown memory {memory_id!r}")
+            current_version = int(current["version"] or 1)
+            current_content = current["content"]
+            restored = target.new_content
+            new_version = current_version + 1
+            self._conn.execute(
+                "UPDATE memory_entries SET content = ?, version = ?, "
+                "updated_at = ? WHERE id = ?",
+                (restored, new_version, timestamp, memory_id),
+            )
+            version_id_new = uuid.uuid4().hex
+            self.insert_memory_version(
+                version_id=version_id_new,
+                memory_id=memory_id,
+                version=new_version,
+                previous_content=current_content,
+                new_content=restored,
+                change_reason=f"rollback_to:{target.version}",
+                evidence_ids=list(target.evidence_ids),
+                dreaming_run_id=target.dreaming_run_id or "",
+                created_at=timestamp,
+            )
+            created = self._conn.execute(
+                "SELECT * FROM memory_versions WHERE id = ?", (version_id_new,)
+            ).fetchone()
+        return self._row_to_memory_version(created)  # type: ignore[arg-type]
+
+    def _rollback_memory_change_in_txn(
+        self, change: MemoryChangeProposal, *, now: str
+    ) -> None:
+        if change.status not in ("auto_committed", "accepted"):
+            raise ValueError(
+                f"memory change {change.id!r} is {change.status!r}, not rollbackable"
+            )
+        previous = dict(change.previous_versions)
+        targets = list(change.target_memory_ids)
+        if not targets:
+            raise ValueError("memory change has no targets")
+        primary_id = targets[0]
+        primary = self._memory_row_in_txn(primary_id)
+        if primary is None:
+            raise KeyError(f"unknown memory {primary_id!r}")
+        if primary["content"] != change.proposed_content:
+            raise RollbackConflictError(
+                f"memory {primary_id!r} was modified after change {change.id!r}"
+            )
+        if primary_id not in previous:
+            raise RollbackConflictError(
+                f"change {change.id!r} has no previous content for {primary_id!r}"
+            )
+        restored = previous[primary_id]
+        current_version = int(primary["version"] or 1)
+        self._conn.execute(
+            "UPDATE memory_entries SET content = ?, version = ?, updated_at = ? "
+            "WHERE id = ?",
+            (restored, current_version + 1, now, primary_id),
+        )
+        version_id = uuid.uuid4().hex
+        self.insert_memory_version(
+            version_id=version_id,
+            memory_id=primary_id,
+            version=current_version + 1,
+            previous_content=primary["content"],
+            new_content=restored,
+            change_reason=f"rollback:{change.operation}: {change.change_reason}",
+            evidence_ids=list(change.evidence_ids),
+            dreaming_run_id=change.dreaming_run_id or "",
+            created_at=now,
+        )
+        for target_id in targets[1:]:
+            row = self._memory_row_in_txn(target_id)
+            if row is None:
+                raise KeyError(f"unknown memory {target_id!r}")
+            old_content = previous.get(target_id, row["content"])
+            if row["content"] != old_content:
+                raise RollbackConflictError(
+                    f"memory {target_id!r} was modified after change {change.id!r}"
+                )
+            if row["lifecycle_state"] != "merged":
+                raise RollbackConflictError(
+                    f"memory {target_id!r} is no longer merged"
+                )
+            version = int(row["version"] or 1)
+            self._conn.execute(
+                "UPDATE memory_entries SET lifecycle_state = 'active', "
+                "version = ?, updated_at = ? WHERE id = ?",
+                (version + 1, now, target_id),
+            )
+            self.insert_memory_version(
+                version_id=uuid.uuid4().hex,
+                memory_id=target_id,
+                version=version + 1,
+                previous_content=row["content"],
+                new_content=row["content"],
+                change_reason=(
+                    f"rollback_unmerge:{primary_id} ({change.change_reason})"
+                ),
+                evidence_ids=list(change.evidence_ids),
+                dreaming_run_id=change.dreaming_run_id or "",
+                created_at=now,
+            )
+        self._conn.execute(
+            "UPDATE memory_change_proposals SET status = 'rolled_back', "
+            "decided_at = ? WHERE id = ?",
+            (now, change.id),
+        )
+
+    def rollback_memory_change(
+        self, change_id: str, *, now: str | None = None
+    ) -> MemoryChangeProposal:
+        timestamp = now or self._now()
+        with self._conn:
+            row = self._conn.execute(
+                "SELECT * FROM memory_change_proposals WHERE id = ?",
+                (change_id,),
+            ).fetchone()
+            if row is None:
+                raise KeyError(f"unknown memory change proposal {change_id!r}")
+            change = self._row_to_memory_change(row)
+            self._rollback_memory_change_in_txn(change, now=timestamp)
+        return self.get_memory_change(change_id)  # type: ignore[return-value]
+
+    def rollback_run(
+        self, run_id: str, *, now: str | None = None
+    ) -> list[str]:
+        """Roll back only auto-committed changes created by ``run_id``.
+
+        Returns affected memory ids. Other runs' rows and all raw experience
+        events are left untouched.
+        """
+        timestamp = now or self._now()
+        affected: list[str] = []
+        with self._conn:
+            rows = self._conn.execute(
+                "SELECT * FROM memory_change_proposals WHERE dreaming_run_id = ? "
+                "AND status IN ('auto_committed', 'accepted') "
+                "ORDER BY rowid DESC",
+                (run_id,),
+            ).fetchall()
+            for row in rows:
+                change = self._row_to_memory_change(row)
+                self._rollback_memory_change_in_txn(change, now=timestamp)
+                affected.extend(change.target_memory_ids)
+            initial_rows = self._conn.execute(
+                "SELECT * FROM memory_versions WHERE dreaming_run_id = ? "
+                "AND version = 1 AND previous_content IS NULL ORDER BY rowid",
+                (run_id,),
+            ).fetchall()
+            for version_row in initial_rows:
+                memory_id = version_row["memory_id"]
+                current = self._memory_row_in_txn(memory_id)
+                if current is None:
+                    continue
+                if int(current["version"] or 1) != 1:
+                    raise RollbackConflictError(
+                        f"memory {memory_id!r} was modified by a later run"
+                    )
+                self._conn.execute(
+                    "UPDATE memory_entries SET lifecycle_state = 'rolled_back', "
+                    "version = 2, updated_at = ? WHERE id = ?",
+                    (timestamp, memory_id),
+                )
+                self.insert_memory_version(
+                    version_id=uuid.uuid4().hex,
+                    memory_id=memory_id,
+                    version=2,
+                    previous_content=current["content"],
+                    new_content=current["content"],
+                    change_reason=f"rollback_run:{run_id}",
+                    evidence_ids=list(_json_list(version_row["evidence_ids"])),
+                    dreaming_run_id=run_id,
+                    created_at=timestamp,
+                )
+                affected.append(memory_id)
+        return affected
+
+    def list_memory_changes_for_memory(
+        self, memory_id: str
+    ) -> list[MemoryChangeProposal]:
+        return [
+            change
+            for change in self.list_memory_changes()
+            if memory_id in change.target_memory_ids
+        ]
+
+    # -- forgetting and Evidence Archive (#60) -----------------------------
+
+    def _archive_evidence_for_memory_in_txn(
+        self, memory_id: str, now: str
+    ) -> list[str]:
+        ids = [
+            row["id"]
+            for row in self._conn.execute(
+                "SELECT id FROM evidence WHERE memory_id = ? AND archived = 0 "
+                "ORDER BY rowid",
+                (memory_id,),
+            ).fetchall()
+        ]
+        if ids:
+            self._conn.execute(
+                "UPDATE evidence SET archived = 1, archived_at = ? "
+                "WHERE memory_id = ? AND archived = 0",
+                (now, memory_id),
+            )
+        return ids
+
+    def apply_forgetting(
+        self,
+        *,
+        now: str | None = None,
+        policy: ForgettingPolicy | None = None,
+        run_id: str | None = None,
+    ) -> ForgettingReport:
+        timestamp = now or self._now()
+        with self._conn:
+            report = apply_forgetting_in_txn(
+                self._conn,
+                now=timestamp,
+                policy=policy or ForgettingPolicy(),
+                run_id=run_id,
+            )
+        self.last_forgetting_report = report
+        return report
+
+    def evidence_for_memory(
+        self, memory_id: str, *, include_archived: bool = False
+    ) -> list[dict[str, Any]]:
+        clause = "" if include_archived else " AND archived = 0"
+        rows = self._conn.execute(
+            f"SELECT * FROM evidence WHERE memory_id = ?{clause} ORDER BY rowid",
+            (memory_id,),
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+    def read_evidence_archive(
+        self, *, memory_id: str | None = None, limit: int | None = None
+    ) -> list[dict[str, Any]]:
+        """Read archived evidence on demand; never part of daily context."""
+        clauses = ["archived = 1"]
+        params: list[Any] = []
+        if memory_id is not None:
+            clauses.append("memory_id = ?")
+            params.append(memory_id)
+        sql = (
+            "SELECT * FROM evidence WHERE "
+            + " AND ".join(clauses)
+            + " ORDER BY archived_at, rowid"
+        )
+        if limit is not None:
+            sql += " LIMIT ?"
+            params.append(int(limit))
+        rows = self._conn.execute(sql, params).fetchall()
+        return [dict(row) for row in rows]
+
+    def archive_evidence(
+        self, evidence_id: str, *, now: str | None = None
+    ) -> dict[str, Any] | None:
+        timestamp = now or self._now()
+        with self._conn:
+            cursor = self._conn.execute(
+                "UPDATE evidence SET archived = 1, archived_at = ? WHERE id = ?",
+                (timestamp, evidence_id),
+            )
+            if cursor.rowcount != 1:
+                return None
+        row = self._conn.execute(
+            "SELECT * FROM evidence WHERE id = ?", (evidence_id,)
+        ).fetchone()
+        return dict(row) if row is not None else None
+
+    def archive_evidence_for_memory(
+        self, memory_id: str, *, now: str | None = None
+    ) -> list[str]:
+        timestamp = now or self._now()
+        with self._conn:
+            return self._archive_evidence_for_memory_in_txn(memory_id, timestamp)
 
     # -- relationship update proposals (#61) -------------------------------
 
@@ -1131,22 +1813,159 @@ class DreamingStore:
             for row in rows
         ]
 
+    @staticmethod
+    def _row_to_open_question(row: sqlite3.Row) -> OpenQuestion:
+        keys = row.keys()
+        return OpenQuestion(
+            id=row["id"],
+            dreaming_run_id=row["dreaming_run_id"],
+            question=row["question"],
+            related_memory_ids=_json_list(row["related_memory_ids"]),
+            related_evidence_ids=_json_list(row["related_evidence_ids"]),
+            current_hypothesis=row["current_hypothesis"],
+            topic=row["topic"],
+            status=row["status"],
+            created_at=row["created_at"],
+            reactivated_by_run_id=(
+                row["reactivated_by_run_id"]
+                if "reactivated_by_run_id" in keys
+                else None
+            ),
+            reactivated_at=(
+                row["reactivated_at"] if "reactivated_at" in keys else None
+            ),
+        )
+
     def open_questions_for_run(self, run_id: str) -> list[OpenQuestion]:
         rows = self._conn.execute(
             "SELECT * FROM open_questions WHERE dreaming_run_id = ? ORDER BY rowid",
             (run_id,),
         ).fetchall()
+        return [self._row_to_open_question(row) for row in rows]
+
+    def list_open_questions(
+        self, *, status: str | None = None, run_id: str | None = None
+    ) -> list[OpenQuestion]:
+        clauses: list[str] = []
+        params: list[Any] = []
+        if status is not None:
+            clauses.append("status = ?")
+            params.append(status)
+        if run_id is not None:
+            clauses.append("dreaming_run_id = ?")
+            params.append(run_id)
+        where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+        rows = self._conn.execute(
+            f"SELECT * FROM open_questions{where} ORDER BY created_at, rowid",
+            params,
+        ).fetchall()
+        return [self._row_to_open_question(row) for row in rows]
+
+    def reactivated_open_questions_for_run(
+        self, run_id: str
+    ) -> list[OpenQuestion]:
+        rows = self._conn.execute(
+            "SELECT * FROM open_questions WHERE reactivated_by_run_id = ? "
+            "ORDER BY rowid",
+            (run_id,),
+        ).fetchall()
+        return [self._row_to_open_question(row) for row in rows]
+
+    def _reactivate_open_questions_in_txn(
+        self,
+        run_id: str,
+        prior_questions: list[dict[str, Any]],
+        exploration: ExplorationProposal,
+        events: list[dict[str, Any]],
+        now: str,
+    ) -> tuple[str, ...]:
+        new_topics: set[str] = set()
+        new_memory_ids: set[str] = set()
+        new_event_ids: set[str] = set()
+        for item in (
+            *exploration.associations,
+            *exploration.hypotheses,
+            *exploration.open_questions,
+        ):
+            topic = getattr(item, "topic", None)
+            if topic:
+                new_topics.add(str(topic).strip().lower())
+            for memory_id in getattr(item, "related_memory_ids", ()):
+                new_memory_ids.add(str(memory_id))
+            for event_id in getattr(item, "evidence_event_ids", ()):
+                new_event_ids.add(str(event_id))
+            for event_id in getattr(item, "supporting_evidence_ids", ()):
+                new_event_ids.add(str(event_id))
+            for event_id in getattr(item, "contradicting_evidence_ids", ()):
+                new_event_ids.add(str(event_id))
+            for event_id in getattr(item, "related_evidence_ids", ()):
+                new_event_ids.add(str(event_id))
+        for event in events:
+            new_event_ids.add(str(event.get("id")))
+            topic = event.get("topic")
+            if topic:
+                new_topics.add(str(topic).strip().lower())
+        reactivated: list[str] = []
+        for prior in prior_questions:
+            if not isinstance(prior, dict) or not prior.get("id"):
+                continue
+            question_id = str(prior["id"])
+            prior_topic = str(prior.get("topic") or "").strip().lower()
+            prior_memory_ids = {
+                str(item) for item in (prior.get("related_memory_ids") or ())
+            }
+            prior_event_ids = {
+                str(item) for item in (prior.get("related_evidence_ids") or ())
+            }
+            topic_match = bool(prior_topic and prior_topic in new_topics)
+            overlap = bool(
+                (prior_memory_ids & new_memory_ids)
+                or (prior_event_ids & new_event_ids)
+            )
+            if not (topic_match or overlap):
+                continue
+            cursor = self._conn.execute(
+                "UPDATE open_questions SET status = 'reactivated', "
+                "reactivated_by_run_id = ?, reactivated_at = ? "
+                "WHERE id = ? AND status = 'open' "
+                "AND COALESCE(dreaming_run_id, '') != ?",
+                (run_id, now, question_id, run_id),
+            )
+            if cursor.rowcount:
+                reactivated.append(question_id)
+        return tuple(reactivated)
+
+    def list_hypotheses(
+        self, *, status: str | None = None, run_id: str | None = None
+    ) -> list[Hypothesis]:
+        clauses: list[str] = []
+        params: list[Any] = []
+        if status is not None:
+            clauses.append("status = ?")
+            params.append(status)
+        if run_id is not None:
+            clauses.append("dreaming_run_id = ?")
+            params.append(run_id)
+        where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+        rows = self._conn.execute(
+            f"SELECT * FROM hypotheses{where} ORDER BY created_at, rowid",
+            params,
+        ).fetchall()
         return [
-            OpenQuestion(
+            Hypothesis(
                 id=row["id"],
                 dreaming_run_id=row["dreaming_run_id"],
-                question=row["question"],
+                statement=row["statement"],
+                confidence=float(row["confidence"]),
+                supporting_evidence_ids=_json_list(row["supporting_evidence_ids"]),
+                contradicting_evidence_ids=_json_list(
+                    row["contradicting_evidence_ids"]
+                ),
                 related_memory_ids=_json_list(row["related_memory_ids"]),
-                related_evidence_ids=_json_list(row["related_evidence_ids"]),
-                current_hypothesis=row["current_hypothesis"],
                 topic=row["topic"],
                 status=row["status"],
                 created_at=row["created_at"],
+                last_reviewed_at=row["last_reviewed_at"],
             )
             for row in rows
         ]
@@ -1167,8 +1986,9 @@ class DreamingStore:
         cursor = self._conn.execute(
             "UPDATE dreaming_runs "
             "SET status = 'completed', completed_at = ?, output_checkpoint = ?, "
-            "error = NULL WHERE id = ? AND status != 'completed'",
-            (completed_at, int(output_checkpoint), run_id),
+            "stage = 'completed', stage_updated_at = ?, error = NULL "
+            "WHERE id = ? AND status != 'completed'",
+            (completed_at, int(output_checkpoint), completed_at, run_id),
         )
         if cursor.rowcount != 1:
             raise StaleRunError(f"run {run_id} is not completable")
@@ -1186,6 +2006,8 @@ class DreamingStore:
         verification: VerificationOutcome | None = None,
         memory_changes: list[MemoryChangeProposal] | None = None,
         relationship_proposals: list[RelationshipUpdateProposal] | None = None,
+        core_proposals: list[CoreMemoryProposal] | None = None,
+        forgetting_policy: ForgettingPolicy | None = None,
     ) -> tuple[str, ...]:
         """Write Knowledge, evidence, versions, processed state and run status.
 
@@ -1194,8 +2016,14 @@ class DreamingStore:
         """
         events = {event["id"]: event for event in snapshot.get("events", [])}
         memory_ids: list[str] = []
+        self.last_forgetting_report = ForgettingReport()
         with self._conn:
             self._conn.execute("BEGIN IMMEDIATE")
+            run_row = self._conn.execute(
+                "SELECT status FROM dreaming_runs WHERE id = ?", (run_id,)
+            ).fetchone()
+            if run_row is not None and run_row["status"] == "completed":
+                raise StaleRunError(f"run {run_id} is already completed")
             if self.latest_checkpoint() != int(input_checkpoint):
                 raise StaleRunError(
                     f"run {run_id} snapshot checkpoint {input_checkpoint} is stale"
@@ -1299,6 +2127,50 @@ class DreamingStore:
                 relationship_proposals or (),
                 created_at=completed_at,
             )
+            self._insert_core_proposals_in_txn(
+                run_id,
+                core_proposals or (),
+                created_at=completed_at,
+            )
+            prior_questions = snapshot.get("prior_open_questions") or []
+            self._reactivate_open_questions_in_txn(
+                run_id,
+                prior_questions if isinstance(prior_questions, list) else [],
+                exploration or ExplorationProposal(),
+                list(events.values()),
+                completed_at,
+            )
+            self._conn.execute(
+                "UPDATE dreaming_runs SET stage = 'forgetting', stage_updated_at = ? "
+                "WHERE id = ? AND status != 'completed'",
+                (completed_at, run_id),
+            )
+            report = apply_forgetting_in_txn(
+                self._conn,
+                now=completed_at,
+                policy=forgetting_policy or ForgettingPolicy(),
+                run_id=run_id,
+            )
+            self.last_forgetting_report = report
+            self._conn.execute(
+                "UPDATE dreaming_runs SET resource_usage = ? WHERE id = ?",
+                (
+                    json.dumps(
+                        {
+                            "forgetting": {
+                                "dormant_ids": list(report.dormant_ids),
+                                "reactivated_ids": list(report.reactivated_ids),
+                                "archived_evidence_ids": list(
+                                    report.archived_evidence_ids
+                                ),
+                                "protected_ids": list(report.protected_ids),
+                            }
+                        },
+                        ensure_ascii=False,
+                    ),
+                    run_id,
+                ),
+            )
             self.mark_events_processed_in_txn(list(events))
             self._conn.execute(
                 "UPDATE dream_requests SET status = 'fulfilled' "
@@ -1324,6 +2196,8 @@ class DreamingStore:
         run_id = str(run["id"])
         memory_ids = self.memory_ids_for_run(run_id)
         output = run.get("output_checkpoint")
+        usage = run.get("resource_usage")
+        forgetting = usage.get("forgetting", {}) if isinstance(usage, dict) else {}
         return DreamingResult(
             run_id=run_id,
             status=str(run["status"]),
@@ -1350,6 +2224,17 @@ class DreamingStore:
             ),
             relationship_proposal_ids=tuple(
                 item.id for item in self.relationship_proposals_for_run(run_id)
+            ),
+            core_proposal_ids=tuple(
+                item.id for item in self.core_proposals_for_run(run_id)
+            ),
+            dormant_memory_ids=tuple(forgetting.get("dormant_ids", ())),
+            reactivated_memory_ids=tuple(forgetting.get("reactivated_ids", ())),
+            archived_evidence_ids=tuple(
+                forgetting.get("archived_evidence_ids", ())
+            ),
+            reactivated_question_ids=tuple(
+                item.id for item in self.reactivated_open_questions_for_run(run_id)
             ),
         )
 

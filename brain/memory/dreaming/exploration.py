@@ -42,6 +42,17 @@ def build_exploration_prompt(snapshot: dict[str, Any]) -> str:
     ]
     events_block = "\n".join(event_lines) if event_lines else "(none)"
     memories_block = "\n".join(memory_lines) if memory_lines else "(none)"
+    prior_questions = [
+        item
+        for item in snapshot.get("prior_open_questions", [])
+        if isinstance(item, dict) and item.get("question")
+    ]
+    prior_lines = [
+        f"- question_id={item.get('id')} | topic={item.get('topic')} | "
+        f"{item.get('question')}"
+        for item in prior_questions
+    ]
+    prior_block = "\n".join(prior_lines) if prior_lines else "(none)"
     return (
         "You are exploring Ani's experiences during a private dreaming run.\n"
         "Your goal is to discover meaningful connections, generate tentative "
@@ -145,6 +156,7 @@ def build_exploration_prompt(snapshot: dict[str, Any]) -> str:
         '"related_memory_ids": ["<memory_id>"], '
         '"related_evidence_ids": ["<event_id>"], '
         '"current_hypothesis": "...", "topic": "..."}]}\n\n'
+        f"Prior open questions (may be reactivated by new evidence in the same topic):\n{prior_block}\n\n"
         f"New experience events:\n{events_block}\n\n"
         f"Existing long-term memories:\n{memories_block}\n\n"
         "JSON:"
@@ -400,4 +412,43 @@ def parse_exploration_proposal(
         associations=tuple(associations),
         hypotheses=tuple(hypotheses),
         open_questions=tuple(open_questions),
+    )
+
+
+INVALID_HYPOTHESIS_STATUSES = frozenset({"refuted", "abandoned"})
+
+
+def filter_repeated_invalid_hypotheses(
+    proposal: ExplorationProposal,
+    prior_hypotheses: Iterable[dict | Hypothesis],
+) -> ExplorationProposal:
+    """Drop hypotheses already refuted/abandoned unless new evidence arrived."""
+    invalid: dict[str, set[str]] = {}
+    for item in prior_hypotheses:
+        if isinstance(item, Hypothesis):
+            status = item.status
+            statement = item.statement
+            supporting = set(item.supporting_evidence_ids)
+        elif isinstance(item, dict):
+            status = str(item.get("status") or "")
+            statement = str(item.get("statement") or "")
+            supporting = {str(v) for v in (item.get("supporting_evidence_ids") or ())}
+        else:
+            continue
+        if status not in INVALID_HYPOTHESIS_STATUSES or not statement.strip():
+            continue
+        normalized = " ".join(statement.lower().split())
+        invalid.setdefault(normalized, set()).update(supporting)
+    if not invalid or not proposal.hypotheses:
+        return proposal
+    kept: list[Hypothesis] = []
+    for hypothesis in proposal.hypotheses:
+        normalized = " ".join(hypothesis.statement.lower().split())
+        if normalized in invalid:
+            continue
+        kept.append(hypothesis)
+    return ExplorationProposal(
+        associations=proposal.associations,
+        hypotheses=tuple(kept),
+        open_questions=proposal.open_questions,
     )

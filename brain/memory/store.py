@@ -14,7 +14,7 @@ from brain.memory.models import MemoryEntry
 # Bump when a migration is added; each entry upgrades v(n) -> v(n+1).
 # Versions 1-6 belonged to the earlier, heavier design. Keeping the version
 # number means existing databases upgrade in place instead of being rebuilt.
-SCHEMA_VERSION = 12
+SCHEMA_VERSION = 15
 
 _MIGRATIONS: dict[int, list[str]] = {
     7: [
@@ -292,6 +292,49 @@ _MIGRATIONS: dict[int, list[str]] = {
         "CREATE INDEX IF NOT EXISTS idx_relationship_proposals_status "
         "ON relationship_proposals(status, created_at)",
     ],
+    13: [
+        # #59: Core Memory protection, promotion proposals and rollback.
+        "ALTER TABLE memory_entries ADD COLUMN core_kind TEXT",
+        "ALTER TABLE memory_entries ADD COLUMN core_reason TEXT",
+        "ALTER TABLE memory_entries ADD COLUMN core_marked_at TEXT",
+        """
+        CREATE TABLE IF NOT EXISTS core_memory_proposals (
+            id                TEXT PRIMARY KEY,
+            memory_id         TEXT NOT NULL,
+            dreaming_run_id   TEXT,
+            reason            TEXT NOT NULL,
+            evidence_ids      TEXT NOT NULL DEFAULT '[]',
+            status            TEXT NOT NULL DEFAULT 'pending',
+            created_at        TEXT NOT NULL,
+            decided_at        TEXT
+        )
+        """,
+        "CREATE INDEX IF NOT EXISTS idx_core_memory_proposals_memory "
+        "ON core_memory_proposals(memory_id)",
+        "CREATE INDEX IF NOT EXISTS idx_core_memory_proposals_status "
+        "ON core_memory_proposals(status, created_at)",
+    ],
+    14: [
+        # #60: Forgetting lifecycle and the on-demand Evidence Archive.
+        "ALTER TABLE memory_entries ADD COLUMN last_accessed_at TEXT",
+        "ALTER TABLE memory_entries ADD COLUMN dormant_since TEXT",
+        "ALTER TABLE memory_entries ADD COLUMN reactivation_count INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE evidence ADD COLUMN archived INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE evidence ADD COLUMN archived_at TEXT",
+        "CREATE INDEX IF NOT EXISTS idx_evidence_archived "
+        "ON evidence(archived, archived_at)",
+    ],
+    15: [
+        # #62/#63: crash-recovery run stages, retry attempts, and open-question
+        # reactivation traceability.
+        "ALTER TABLE dreaming_runs ADD COLUMN stage TEXT",
+        "ALTER TABLE dreaming_runs ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE dreaming_runs ADD COLUMN stage_updated_at TEXT",
+        "ALTER TABLE open_questions ADD COLUMN reactivated_by_run_id TEXT",
+        "ALTER TABLE open_questions ADD COLUMN reactivated_at TEXT",
+        "CREATE INDEX IF NOT EXISTS idx_open_questions_status "
+        "ON open_questions(status, created_at)",
+    ],
 }
 
 _ENTRY_COLUMNS = "id, content, topic, keywords, with_whom, happened_at, recorded_at"
@@ -389,6 +432,11 @@ class Store:
         with self._conn:
             self._insert_entry(entry)
             self._conn.execute(
+                "UPDATE memory_entries SET importance = ?, confidence = 1.0 "
+                "WHERE id = ?",
+                (float(event["importance"]), entry.id),
+            )
+            self._conn.execute(
                 "INSERT INTO experience_events "
                 "(id, timestamp, content, importance, source_id, processing_status, "
                 "topic, keywords, with_whom) "
@@ -411,7 +459,7 @@ class Store:
     def _filters(
         with_whom: str | None, topic: str | None
     ) -> tuple[str, tuple[str, ...]]:
-        clauses: list[str] = []
+        clauses: list[str] = [" AND m.lifecycle_state = 'active'"]
         params: list[str] = []
         if with_whom is not None:
             clauses.append(" AND m.with_whom = ?")

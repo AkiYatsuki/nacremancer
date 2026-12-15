@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import uuid
 from collections.abc import Callable
-from dataclasses import replace
+from dataclasses import asdict, replace
 from datetime import datetime, timezone
 
 from ollama import chat as ollama_chat
@@ -14,11 +14,14 @@ from brain.memory.dreaming.consolidation import (
     DreamingProposalError,
     build_consolidation_prompt,
     parse_consolidation_result,
+    parse_core_memory_proposals,
 )
 from brain.memory.dreaming.exploration import (
     build_exploration_prompt,
+    filter_repeated_invalid_hypotheses,
     parse_exploration_proposal,
 )
+from brain.memory.dreaming.forgetting import ForgettingPolicy, ForgettingReport
 from brain.memory.dreaming.models import (
     DreamingResult,
     ExplorationProposal,
@@ -75,6 +78,7 @@ class Dreaming:
         verification_temperature: float = 0.1,
         verification_max_tokens: int = DEFAULT_VERIFICATION_MAX_TOKENS,
         reflection_budget: ReflectionBudget | None = None,
+        forgetting_policy: ForgettingPolicy | None = None,
         clock=datetime.now,
         store: DreamingStore | None = None,
     ) -> None:
@@ -92,6 +96,7 @@ class Dreaming:
         self._verification_temperature = verification_temperature
         self._verification_max_tokens = verification_max_tokens
         self._reflection_budget = reflection_budget
+        self._forgetting_policy = forgetting_policy or ForgettingPolicy()
         self._clock = clock
 
     def _now(self) -> str:
@@ -118,6 +123,7 @@ class Dreaming:
             if not isinstance(snapshot, dict):
                 raise DreamingError(f"run {run_id} has no frozen snapshot")
             input_checkpoint = int(existing.get("input_checkpoint") or 0)
+            self._store.begin_retry(run_id, now=self._now())
         else:
             input_checkpoint = self._store.latest_checkpoint()
             events = self._store.pending_events(since_checkpoint=input_checkpoint)
@@ -127,6 +133,13 @@ class Dreaming:
                 "memories": memories,
                 "relationship_context": [
                     dict(item) for item in (relationship_context or [])
+                ],
+                "prior_open_questions": [
+                    asdict(item)
+                    for item in self._store.list_open_questions(status="open")
+                ],
+                "prior_hypotheses": [
+                    asdict(item) for item in self._store.list_hypotheses()
                 ],
             }
             self._store.create_run(
@@ -149,6 +162,7 @@ class Dreaming:
                         if self._reflection_budget is not None
                         else ReflectionBudget().as_dict()
                     ),
+                    "forgetting_policy": self._forgetting_policy.as_dict(),
                 },
             )
 
@@ -160,19 +174,37 @@ class Dreaming:
                 if memory.get("id")
             ]
             valid_event_ids = [event["id"] for event in events]
+            core_proposals = []
             if events:
+                self._store.record_run_stage(
+                    run_id, "consolidation", now=self._now()
+                )
                 raw = self._ask_model(snapshot)
                 candidates, memory_changes = parse_consolidation_result(
                     raw,
                     valid_event_ids=valid_event_ids,
                     valid_memory_ids=valid_memory_ids,
                 )
+                core_proposals = parse_core_memory_proposals(
+                    raw,
+                    valid_memory_ids=valid_memory_ids,
+                    valid_event_ids=valid_event_ids,
+                )
+                self._store.record_run_stage(
+                    run_id, "exploration", now=self._now()
+                )
                 exploration = parse_exploration_proposal(
                     self._ask_exploration_model(snapshot),
                     valid_memory_ids=valid_memory_ids,
                     valid_event_ids=valid_event_ids,
                 )
+                exploration = filter_repeated_invalid_hypotheses(
+                    exploration, snapshot.get("prior_hypotheses") or []
+                )
                 if exploration.hypotheses:
+                    self._store.record_run_stage(
+                        run_id, "verification", now=self._now()
+                    )
                     exploration = replace(
                         exploration,
                         hypotheses=ensure_hypothesis_ids(exploration.hypotheses),
@@ -200,6 +232,9 @@ class Dreaming:
             relationship_proposals: list[RelationshipUpdateProposal] = []
             relationship_context = snapshot.get("relationship_context") or []
             if events and relationship_context:
+                self._store.record_run_stage(
+                    run_id, "relationship_proposal", now=self._now()
+                )
                 owners = {
                     str(item.get("target_subject_id")): (
                         str(item.get("owner_id"))
@@ -222,6 +257,7 @@ class Dreaming:
                 (int(event.get("seq", 0)) for event in events),
                 default=input_checkpoint,
             )
+            self._store.record_run_stage(run_id, "commit", now=self._now())
             memory_ids = self._store.commit_run(
                 run_id,
                 snapshot=snapshot,
@@ -233,7 +269,10 @@ class Dreaming:
                 verification=verification,
                 memory_changes=memory_changes,
                 relationship_proposals=relationship_proposals,
+                core_proposals=core_proposals,
+                forgetting_policy=self._forgetting_policy,
             )
+            forgetting_report = self._store.last_forgetting_report or ForgettingReport()
             return DreamingResult(
                 run_id=run_id,
                 status="completed",
@@ -263,6 +302,16 @@ class Dreaming:
                 relationship_proposal_ids=tuple(
                     item.id
                     for item in self._store.relationship_proposals_for_run(run_id)
+                ),
+                core_proposal_ids=tuple(
+                    item.id for item in self._store.core_proposals_for_run(run_id)
+                ),
+                dormant_memory_ids=forgetting_report.dormant_ids,
+                reactivated_memory_ids=forgetting_report.reactivated_ids,
+                archived_evidence_ids=forgetting_report.archived_evidence_ids,
+                reactivated_question_ids=tuple(
+                    item.id
+                    for item in self._store.reactivated_open_questions_for_run(run_id)
                 ),
             )
         except Exception as exc:
@@ -341,6 +390,21 @@ class Dreaming:
             max_tokens=self._verification_max_tokens,
             phase="verification",
         )
+
+    def recover_run(self, run_id: str) -> DreamingResult:
+        """Resume/retry one incomplete run from its frozen snapshot."""
+        return self.run_once(run_id=run_id)
+
+    def recoverable_runs(self) -> list[dict]:
+        """Incomplete runs left by a crash or failure."""
+        return self._store.recoverable_runs()
+
+    def recover_incomplete_runs(self) -> list[DreamingResult]:
+        """Retry all incomplete runs in order; failures stay persisted."""
+        results: list[DreamingResult] = []
+        for run in self._store.recoverable_runs():
+            results.append(self.recover_run(str(run["id"])))
+        return results
 
     def close(self) -> None:
         if self._owns_store:
