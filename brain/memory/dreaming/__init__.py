@@ -9,12 +9,6 @@ from brain.memory.dreaming.consolidation import (
     parse_consolidation_result,
     parse_core_memory_proposals,
 )
-from brain.memory.dreaming.evaluation import (
-    EvaluationCheck,
-    FakeLongitudinalChat,
-    LongitudinalReport,
-    run_longitudinal_evaluation,
-)
 from brain.memory.dreaming.exploration import (
     build_exploration_prompt,
     filter_repeated_invalid_hypotheses,
@@ -171,3 +165,20 @@ __all__ = [
     "run_longitudinal_evaluation",
     "verify_hypotheses",
 ]
+
+
+_EVALUATION_EXPORTS = {
+    "EvaluationCheck",
+    "FakeLongitudinalChat",
+    "LongitudinalReport",
+    "run_longitudinal_evaluation",
+}
+
+
+def __getattr__(name: str):
+    """Lazy-load evaluation names so ``python -m ...evaluation`` is clean."""
+    if name in _EVALUATION_EXPORTS:
+        from brain.memory.dreaming import evaluation
+
+        return getattr(evaluation, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

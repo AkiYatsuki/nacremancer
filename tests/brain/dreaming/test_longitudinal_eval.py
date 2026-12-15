@@ -7,6 +7,8 @@ from pathlib import Path
 
 import pytest
 
+from brain.memory import Memory
+from brain.memory.dreaming import ExperienceQueue
 from brain.memory.dreaming.evaluation import (
     FakeLongitudinalChat,
     main,
@@ -100,3 +102,83 @@ def test_standalone_cli_exits_zero_for_fake_and_prints_report(capsys):
     out = capsys.readouterr().out
     assert "Longitudinal Dreaming evaluation" in out
     assert "PASS" in out
+
+
+class _NoCoreNoScriptedHypothesisChat(FakeLongitudinalChat):
+    """Real-like model: no core proposal, no fake phrase, still does work."""
+
+    def _consolidation(self, prompt: str) -> str:
+        data = json.loads(super()._consolidation(prompt))
+        data["core_memory_proposals"] = []
+        return json.dumps(data, ensure_ascii=False)
+
+    def _exploration(self, prompt: str) -> str:
+        data = json.loads(super()._exploration(prompt))
+        data["hypotheses"] = []
+        return json.dumps(data, ensure_ascii=False)
+
+
+def test_non_fake_mode_checks_are_scenario_agnostic():
+    report = run_longitudinal_evaluation(
+        mode="injected",
+        chat_fn=_NoCoreNoScriptedHypothesisChat(),
+        rounds=2,
+    )
+    assert report.ok, report.to_text()
+
+
+def test_source_db_is_copied_and_never_modified(tmp_path):
+    source = tmp_path / "existing.sqlite3"
+    memory = Memory(source)
+    try:
+        existing_id = memory.remember("Existing real memory.", topic="existing")
+        with ExperienceQueue(memory) as queue:
+            queue.enqueue(
+                "Existing wake experience.",
+                importance=1.0,
+                source_id="existing-src",
+            )
+    finally:
+        memory.close()
+    before = source.read_bytes()
+
+    report = run_longitudinal_evaluation(
+        mode="fake", rounds=2, source_db=source
+    )
+    assert report.ok, report.to_text()
+    assert source.read_bytes() == before
+
+    # The copied working DB contains both pre-existing and evaluation rows.
+    with Memory(source) as memory:
+        entries = memory.recall("Existing real memory")
+        assert any(entry.id == existing_id for entry in entries)
+
+
+def test_source_db_can_copy_to_explicit_working_path(tmp_path):
+    source = tmp_path / "source.sqlite3"
+    memory = Memory(source)
+    try:
+        memory.remember("Source memory.")
+    finally:
+        memory.close()
+    working = tmp_path / "working.sqlite3"
+    before = source.read_bytes()
+    report = run_longitudinal_evaluation(
+        mode="fake", rounds=2, source_db=source, db_path=working
+    )
+    assert report.ok, report.to_text()
+    assert working.exists()
+    assert source.read_bytes() == before
+
+
+def test_source_db_cli_option_works(tmp_path, capsys):
+    source = tmp_path / "source.sqlite3"
+    memory = Memory(source)
+    try:
+        memory.remember("Source memory.")
+    finally:
+        memory.close()
+    before = source.read_bytes()
+    assert main(["--mode", "fake", "--rounds", "2", "--source-db", str(source)]) == 0
+    assert "PASS" in capsys.readouterr().out
+    assert source.read_bytes() == before

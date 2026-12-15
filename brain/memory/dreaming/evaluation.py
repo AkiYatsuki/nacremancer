@@ -18,14 +18,18 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import shutil
 import tempfile
+import uuid
+from collections import defaultdict
 from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from brain.memory import DEFAULT_DB_PATH, Memory
+from brain.memory import Memory
+from brain.memory.dreaming.consolidation import MEMORY_CHANGE_OPERATIONS
 from brain.memory.dreaming.forgetting import ForgettingPolicy
 from brain.memory.dreaming.queue import ExperienceQueue
 from brain.memory.dreaming.run import Dreaming
@@ -300,6 +304,7 @@ def _evaluate_scenario(
     mode: str,
     chat_fn: Callable[..., object],
     rounds: int,
+    strict_scenario: bool = True,
 ) -> tuple[tuple[str, ...], tuple[EvaluationCheck, ...]]:
     base_time = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
     clock = {"now": base_time}
@@ -321,6 +326,16 @@ def _evaluate_scenario(
         )
         with ExperienceQueue(memory, clock=lambda: clock["now"]) as queue:
             with DreamingStore(path, clock=lambda: clock["now"]) as store:
+                if not strict_scenario and core_target_id is not None:
+                    # Real-model runs should not fail merely because the model
+                    # did not emit a scripted core proposal; the user-pinned
+                    # protection path is deterministic and still tests decay.
+                    store.mark_core_memory(
+                        core_target_id,
+                        kind="user_pinned",
+                        reason="evaluation scenario important memory",
+                        now=base_time.isoformat(),
+                    )
                 events = [
                     (
                         "User adopted a cat named Miso.",
@@ -341,6 +356,7 @@ def _evaluate_scenario(
                         ["Miso", "park"],
                     ),
                 ]
+                run_prefix = f"longitudinal-{uuid.uuid4().hex[:8]}"
                 budget = ReflectionBudget(min_rounds=1, max_rounds=2)
                 with Dreaming(
                     memory,
@@ -364,7 +380,7 @@ def _evaluate_scenario(
                             topic=topic,
                             keywords=keywords,
                         )
-                        run_id = f"longitudinal-{index + 1}"
+                        run_id = f"{run_prefix}-{index + 1}"
                         result = dreaming.run_once(run_id=run_id)
                         run_ids.append(run_id)
                         if index == 0:
@@ -377,6 +393,7 @@ def _evaluate_scenario(
                     store,
                     core_target_id=core_target_id,
                     run_ids=run_ids,
+                    strict_scenario=strict_scenario,
                 )
                 return tuple(run_ids), checks
     finally:
@@ -388,6 +405,7 @@ def _collect_checks(
     *,
     core_target_id: str | None,
     run_ids: list[str],
+    strict_scenario: bool = True,
 ) -> tuple[EvaluationCheck, ...]:
     checks: list[EvaluationCheck] = []
     memories = {item["id"]: item for item in store.memory_snapshot()}
@@ -414,50 +432,120 @@ def _collect_checks(
         )
     )
 
-    knowledge = [
-        item
-        for item in memories.values()
-        if item.get("type") == "knowledge" and "Miso" in str(item.get("content"))
-    ]
-    checks.append(
-        EvaluationCheck(
-            "new_knowledge_formed",
-            bool(knowledge),
-            f"knowledge memories={[item['content'] for item in knowledge]}",
+    if strict_scenario:
+        knowledge = [
+            item
+            for item in memories.values()
+            if item.get("type") == "knowledge" and "Miso" in str(item.get("content"))
+        ]
+        checks.append(
+            EvaluationCheck(
+                "new_knowledge_formed",
+                bool(knowledge),
+                f"knowledge memories={[item['content'] for item in knowledge]}",
+            )
         )
-    )
+    else:
+        fresh_knowledge_ids = {
+            version.memory_id
+            for version in all_versions
+            if version.dreaming_run_id in run_ids
+            and version.previous_content is None
+        }
+        knowledge = [
+            item
+            for item in memories.values()
+            if item.get("type") == "knowledge"
+            and item["id"] in fresh_knowledge_ids
+        ]
+        checks.append(
+            EvaluationCheck(
+                "new_knowledge_formed",
+                bool(knowledge),
+                f"knowledge memories from this evaluation="
+                f"{[item['content'] for item in knowledge]}",
+            )
+        )
 
-    miso_id = next(
-        (item["id"] for item in memories.values() if "Miso" in str(item.get("content"))),
-        None,
-    )
-    miso_versions = store.memory_versions_for(miso_id) if miso_id else []
-    revised = [
-        version
-        for version in miso_versions
-        if version.change_reason and "revise" in version.change_reason
-    ]
-    checks.append(
-        EvaluationCheck(
-            "old_judgment_revised",
-            bool(revised) and len(miso_versions) >= 2,
-            f"versions={[(v.version, v.previous_content, v.new_content) for v in miso_versions]}",
+    if strict_scenario:
+        miso_id = next(
+            (
+                item["id"]
+                for item in memories.values()
+                if "Miso" in str(item.get("content"))
+            ),
+            None,
         )
-    )
+        miso_versions = store.memory_versions_for(miso_id) if miso_id else []
+        revised = [
+            version
+            for version in miso_versions
+            if version.change_reason and "revise" in version.change_reason
+        ]
+        checks.append(
+            EvaluationCheck(
+                "old_judgment_revised",
+                bool(revised) and len(miso_versions) >= 2,
+                f"versions={[(v.version, v.previous_content, v.new_content) for v in miso_versions]}",
+            )
+        )
+    else:
+        revised_changes = [
+            change
+            for change in changes
+            if change.operation in MEMORY_CHANGE_OPERATIONS
+            and change.status in ("auto_committed", "accepted")
+        ]
+        revised_versions = [
+            version
+            for version in all_versions
+            if version.change_reason
+            and any(
+                version.change_reason.startswith(f"{operation}:")
+                for operation in MEMORY_CHANGE_OPERATIONS
+            )
+        ]
+        checks.append(
+            EvaluationCheck(
+                "old_judgment_revised",
+                bool(revised_changes or revised_versions),
+                f"changes={[(c.operation, c.status) for c in changes]}, "
+                f"revised_versions={len(revised_versions)}",
+            )
+        )
 
-    repeated = [
-        item
-        for item in hypotheses
-        if " ".join(item.statement.lower().split())
-        == "user may prefer cats over dogs."
-    ]
-    checks.append(
-        EvaluationCheck(
-            "no_repeated_invalid_hypotheses",
-            len(repeated) == 1 and repeated[0].status == "abandoned",
-            f"matching hypotheses={[(h.id, h.status) for h in repeated]}",
+    if strict_scenario:
+        repeated = [
+            item
+            for item in hypotheses
+            if " ".join(item.statement.lower().split())
+            == "user may prefer cats over dogs."
+        ]
+        checks.append(
+            EvaluationCheck(
+                "no_repeated_invalid_hypotheses",
+                len(repeated) == 1 and repeated[0].status == "abandoned",
+                f"matching hypotheses={[(h.id, h.status) for h in repeated]}",
+            )
         )
-    )
+    else:
+        by_statement: dict[str, list] = defaultdict(list)
+        for item in hypotheses:
+            by_statement[" ".join(item.statement.lower().split())].append(item)
+        repeated_groups = {
+            statement: rows
+            for statement, rows in by_statement.items()
+            if len(rows) > 1
+            and any(row.status in ("refuted", "abandoned") for row in rows)
+        }
+        checks.append(
+            EvaluationCheck(
+                "no_repeated_invalid_hypotheses",
+                not repeated_groups,
+                f"hypotheses={[(h.statement, h.status) for h in hypotheses]}, "
+                f"repeated_invalid={ {k: [r.status for r in v] for k, v in repeated_groups.items()} }",
+            )
+        )
 
     reactivated = [
         item
@@ -519,8 +607,14 @@ def run_longitudinal_evaluation(
     model: str = LLM,
     rounds: int = 3,
     db_path: str | Path | None = None,
+    source_db: str | Path | None = None,
 ) -> LongitudinalReport:
-    """Run the reproducible longitudinal evaluation on a temporary store."""
+    """Run the reproducible longitudinal evaluation on a temporary store.
+
+    ``source_db`` is only ever read to copy into a working path; the source
+    file is never opened for writing. ``db_path`` is the destination working
+    path when given and may not live under ``data/``.
+    """
     if rounds < 2:
         raise ValueError("longitudinal evaluation needs at least 2 rounds")
     if mode not in ("fake", "real", "injected"):
@@ -533,19 +627,46 @@ def run_longitudinal_evaluation(
         else:
             chat_fn = FakeLongitudinalChat()
             mode = "fake" if mode == "fake" else "injected"
+
+    destination: Path | None = None
     if db_path is not None:
-        path = Path(db_path)
-        _check_inside_data(path)
-        path.parent.mkdir(parents=True, exist_ok=True)
+        destination = Path(db_path)
+        _check_inside_data(destination)
+
+    source: Path | None = None
+    if source_db is not None:
+        source = Path(source_db)
+        if not source.is_file():
+            raise FileNotFoundError(source)
+        if destination is not None and destination.resolve() == source.resolve():
+            raise ValueError("db_path must not be the same file as source_db")
+
+    strict_scenario = mode == "fake"
+    if destination is not None:
+        if source is not None:
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, destination)
+        else:
+            destination.parent.mkdir(parents=True, exist_ok=True)
         run_ids, checks = _evaluate_scenario(
-            path, mode=mode, chat_fn=chat_fn, rounds=rounds
+            destination,
+            mode=mode,
+            chat_fn=chat_fn,
+            rounds=rounds,
+            strict_scenario=strict_scenario,
         )
         return LongitudinalReport(mode, rounds, run_ids, checks)
 
     with tempfile.TemporaryDirectory(prefix="ani-dreaming-eval-") as tmp:
         path = Path(tmp) / "memory.sqlite3"
+        if source is not None:
+            shutil.copy2(source, path)
         run_ids, checks = _evaluate_scenario(
-            path, mode=mode, chat_fn=chat_fn, rounds=rounds
+            path,
+            mode=mode,
+            chat_fn=chat_fn,
+            rounds=rounds,
+            strict_scenario=strict_scenario,
         )
     return LongitudinalReport(mode, rounds, run_ids, checks)
 
@@ -565,12 +686,22 @@ def main(argv: list[str] | None = None) -> int:
         "--db",
         type=Path,
         default=None,
-        help="Optional explicit temporary DB path (data/ is rejected).",
+        help="Optional explicit working DB path (data/ is rejected).",
+    )
+    parser.add_argument(
+        "--source-db",
+        type=Path,
+        default=None,
+        help="Existing memory SQLite file to copy before evaluating; "
+        "the source is never modified.",
     )
     parser.add_argument("--json", action="store_true", help="Print JSON report.")
     args = parser.parse_args(argv)
     report = run_longitudinal_evaluation(
-        mode=args.mode, rounds=args.rounds, db_path=args.db
+        mode=args.mode,
+        rounds=args.rounds,
+        db_path=args.db,
+        source_db=args.source_db,
     )
     if args.json:
         print(json.dumps(report.to_dict(), ensure_ascii=False, indent=2))

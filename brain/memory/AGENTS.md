@@ -55,5 +55,5 @@ state、facts/supersede、reflection/links、消息归档。需要时再加，�
 - Core Memory / 版本与回滚（#59）：`DreamingStore.mark_core_memory(kind=user_pinned|ani_proposed|system_protected)`、`propose/accept/reject_core_memory_proposal`；`memory_versions` 保留原始内容/来源/历史；`delete_memory`/`forget_memory` 拒绝核心记忆；`rollback_memory_version`、`rollback_memory_change`、`rollback_run` 只回滚目标且不覆盖 `experience_events`。
 - Forgetting（#60）：`ForgettingPolicy` + `apply_forgetting` 按时间衰减和价值竞争把普通 Active 记忆转入 Dormant（不删除原始行），核心记忆受保护；Dormant 可经 `reactivate_memory` 或新证据恢复并被日常 recall 命中；证据在 Dormant 时进入 Evidence Archive，由 `read_evidence_archive` 按需读取，默认不注入 Context；v0.1 不执行不可逆自动删除。
 - 崩溃恢复（#62）：`dreaming_runs.stage/attempts` 记录进度；失败/kill 后快照与 pending 事件保持不变、checkpoint 不推进；同 `run_id` 重试幂等，`recover_incomplete_runs` 恢复未完成 Run，不触碰前台 session/summary 记录。
-- Longitudinal 评测（#63）：`python -m brain.memory.dreaming.evaluation --mode fake|real [--rounds N] [--json]`，默认临时 store、不读写 `data/`，验证重要经历保留/新认识/修正旧判断/不重复无效假设/旧问题再激活/来源可追溯；真实模型模式使用配置的 ollama 模型，fake/injectable 模式可完全离线重复执行。
+- Longitudinal 评测（#63）：`python -m brain.memory.dreaming.evaluation --mode fake|real [--rounds N] [--source-db PATH] [--json]`，默认临时 store、不读写 `data/`，验证重要经历保留/新认识/修正旧判断/不重复无效假设/旧问题再激活/来源可追溯；fake 模式用脚本化断言，real/injected 模式使用场景无关断言；`--source-db` 会复制已有记忆库到临时副本后再评测，绝不写源库。
 - 手动触发：`python -m brain.memory.dreaming [--db ...] [--run-id ...]`。
