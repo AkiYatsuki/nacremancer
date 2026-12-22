@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from brain. import Memory
+from brain.memory import Memory
 from session.continuity import (
     SESSION_SCENE_TOPIC,
     SESSION_SUMMARY_TOPIC,

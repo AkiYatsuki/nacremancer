@@ -175,7 +175,7 @@ class TestMixedValidPlusGarbage(unittest.TestCase):
         self.assertEqual(rejected, [])
 
 
-# Injected prompt sections (brain/memory/context.py). A small model sometimes
+# Injected prompt sections (runtime/recall_context.py). A small model sometimes
 # continues its own assistant turn by parroting these blocks; they must never
 # reach TTS, history, or the archive.
 SESSION_STATE_BLOCK = (

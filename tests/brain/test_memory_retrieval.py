@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from brain. import Memory
+from brain.memory import Memory
 
 
 class MemoryTestCase(unittest.TestCase):
