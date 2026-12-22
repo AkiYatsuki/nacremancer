@@ -5,8 +5,8 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime
 
-from brain.memory import Memory
-from brain.memory.dreaming import (
+from brain. import Memory
+from brain..dreaming import (
     Dreaming,
     DreamingStore,
     ExperienceQueue,

@@ -26,7 +26,7 @@ shifts the whole prompt from its first token.
 **Measured** (same growing conversation, `keep_alive=600s`, warm model):
 
 | turn | seed = user[0] (current) `prompt_eval` | seed = system[0] `prompt_eval` |
-|------|----------------------------------------|--------------------------------|
+| ---- | -------------------------------------- | ------------------------------ |
 | t1   | 0.056 s                                | 0.098 s                        |
 | t2   | 0.151 s                                | **2.209 s**                    |
 | t3   | 0.148 s                                | **2.210 s**                    |
@@ -44,7 +44,7 @@ through `system`.
 **Wrong idea**: build a prompt window as `[seed, *recent]` where `seed` is
 `role=user` and `recent` also starts with a `user` turn.
 
-**Why it breaks**: the chat template *enforces* alternation and raises on
+**Why it breaks**: the chat template _enforces_ alternation and raises on
 violation. A probe with `[{user:"a"}, {user:"b"}]` returns HTTP 400:
 
 ```

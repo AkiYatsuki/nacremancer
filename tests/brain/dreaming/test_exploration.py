@@ -9,8 +9,8 @@ from unittest.mock import patch
 
 import pytest
 
-from brain.memory import Memory
-from brain.memory.dreaming import (
+from brain. import Memory
+from brain..dreaming import (
     DEFAULT_EXPLORATION_TEMPERATURE,
     Dreaming,
     DreamingProposalError,
@@ -864,4 +864,4 @@ def test_migration_creates_exploration_tables(tmp_path):
     assert {"associations", "hypotheses", "open_questions"} <= tables
     with sqlite3.connect(path) as conn:
         version = conn.execute("PRAGMA user_version").fetchone()[0]
-    assert version == 16
+    assert version == 17

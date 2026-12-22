@@ -4,7 +4,7 @@ import threading
 import unittest
 from pathlib import Path
 
-from brain.memory import Memory
+from brain. import Memory
 
 
 class MemoryTestCase(unittest.TestCase):
@@ -42,6 +42,49 @@ class TestReadOnly(unittest.TestCase):
             finally:
                 read_only.close()
             self.assertEqual(path.read_bytes(), before)
+
+    def test_read_only_recalls_database_from_older_schema(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "memory.sqlite3"
+            conn = sqlite3.connect(path)
+            conn.executescript(
+                """
+                CREATE TABLE memory_entries (
+                    id TEXT PRIMARY KEY,
+                    content TEXT NOT NULL,
+                    topic TEXT,
+                    keywords TEXT NOT NULL DEFAULT '',
+                    with_whom TEXT,
+                    happened_at TEXT NOT NULL,
+                    recorded_at TEXT NOT NULL
+                );
+                CREATE VIRTUAL TABLE memory_entry_fts USING fts5(
+                    content, topic, keywords,
+                    content='memory_entries', content_rowid='rowid'
+                );
+                CREATE TRIGGER memory_entries_ai AFTER INSERT ON memory_entries BEGIN
+                    INSERT INTO memory_entry_fts(rowid, content, topic, keywords)
+                    VALUES (new.rowid, new.content, new.topic, new.keywords);
+                END;
+                PRAGMA user_version = 7;
+                INSERT INTO memory_entries VALUES (
+                    'm1', 'User likes jazz.', 'music', '', 'subj_user',
+                    '2026-12-07T10:00:00+00:00', '2026-12-07T10:00:00+00:00'
+                );
+                """
+            )
+            conn.commit()
+            conn.close()
+
+            read_only = Memory(path, read_only=True)
+            try:
+                entries = read_only.recall("jazz", with_whom="subj_user")
+                self.assertEqual([e.content for e in entries], ["User likes jazz."])
+                self.assertIsNone(entries[0].subject)
+                recent = read_only.recall("", with_whom="subj_user")
+                self.assertEqual([e.content for e in recent], ["User likes jazz."])
+            finally:
+                read_only.close()
 
 
 class TestRemember(MemoryTestCase):
@@ -172,7 +215,7 @@ class TestMigration(unittest.TestCase):
             self.assertEqual(errors, [])
             with sqlite3.connect(path) as conn:
                 version = conn.execute("PRAGMA user_version").fetchone()[0]
-            self.assertEqual(version, 16)
+            self.assertEqual(version, 17)
 
 
 if __name__ == "__main__":

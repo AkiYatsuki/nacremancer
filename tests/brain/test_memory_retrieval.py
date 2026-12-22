@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from brain.memory import Memory
+from brain. import Memory
 
 
 class MemoryTestCase(unittest.TestCase):
@@ -39,6 +39,23 @@ class TestKeywordRecall(MemoryTestCase):
         for index in range(5):
             self.memory.remember(f"Our project note number {index}.")
         self.assertEqual(len(self.memory.recall("project", limit=2)), 2)
+
+    def test_identical_memories_do_not_crowd_out_the_limit(self):
+        for _ in range(3):
+            self.memory.remember(
+                "User is anxious about an upcoming 408 exam.",
+                with_whom="subj_user",
+            )
+        detailed = self.memory.remember(
+            "User is studying operating systems for the 408 exam.",
+            with_whom="subj_user",
+        )
+
+        entries = self.memory.recall("exam", limit=2, with_whom="subj_user")
+
+        self.assertEqual(len(entries), 2)
+        self.assertIn(detailed, [entry.id for entry in entries])
+        self.assertEqual(len({entry.content for entry in entries}), 2)
 
     def test_unrelated_memories_are_gated_out(self):
         self.memory.remember("We fixed the audio pipeline.")

@@ -26,7 +26,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from brain.language.output_guard import CONTEXT_BLOCK_TAGS, strip_context_blocks  # noqa: E402
-from brain.memory import DEFAULT_DB_PATH  # noqa: E402
+from brain. import DEFAULT_DB_PATH  # noqa: E402
 
 _WORKING_STATE_FIELDS = (
     "topic",

@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from brain.memory import Memory
+from brain. import Memory
 from brain.system_one.notice import (
     Context,
     MemoryState,

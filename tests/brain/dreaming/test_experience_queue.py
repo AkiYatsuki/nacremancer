@@ -8,8 +8,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from brain.memory import Memory
-from brain.memory.dreaming import Dreaming, ExperienceQueue
+from brain. import Memory
+from brain..dreaming import Dreaming, ExperienceQueue
 from brain.system_one.notice import (
     Context,
     MemoryState,

@@ -6,8 +6,8 @@ import json
 import sqlite3
 from datetime import UTC, datetime
 
-from brain.memory import Memory
-from brain.memory.dreaming import (
+from brain. import Memory
+from brain..dreaming import (
     Dreaming,
     ExperienceQueue,
     select_memories,

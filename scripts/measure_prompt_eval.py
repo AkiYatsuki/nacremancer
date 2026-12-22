@@ -32,8 +32,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from brain.memory.context import inject_recall  # noqa: E402
-from brain.memory.models import (  # noqa: E402
+from brain..context import inject_recall  # noqa: E402
+from brain..models import (  # noqa: E402
     MemoryRecord,
     MemoryResult,
     MemorySource,

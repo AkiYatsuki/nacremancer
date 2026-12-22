@@ -8,8 +8,8 @@ from datetime import UTC, datetime
 
 import pytest
 
-from brain.memory import Memory
-from brain.memory.dreaming import (
+from brain. import Memory
+from brain..dreaming import (
     CoreMemoryProtectedError,
     Dreaming,
     DreamingStore,

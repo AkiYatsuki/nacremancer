@@ -10,14 +10,14 @@ from unittest.mock import patch
 
 import pytest
 
-from brain.memory import Memory
-from brain.memory.dreaming import (
+from brain. import Memory
+from brain..dreaming import (
     Dreaming,
     DreamingProposalError,
     DreamingStore,
     ExperienceQueue,
 )
-from brain.memory.dreaming.store import StaleRunError
+from brain..dreaming.store import StaleRunError
 
 FIXED_NOW = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
 

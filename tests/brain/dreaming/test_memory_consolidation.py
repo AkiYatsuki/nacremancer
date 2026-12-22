@@ -6,8 +6,8 @@ import json
 import sqlite3
 from datetime import UTC, datetime
 
-from brain.memory import Memory
-from brain.memory.dreaming import Dreaming, DreamingStore, ExperienceQueue
+from brain. import Memory
+from brain..dreaming import Dreaming, DreamingStore, ExperienceQueue
 
 FIXED_NOW = datetime(2026, 3, 4, 5, 6, 7, tzinfo=UTC)
 

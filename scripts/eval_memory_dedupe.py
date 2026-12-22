@@ -30,7 +30,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from brain.memory import Memory  # noqa: E402
+from brain. import Memory  # noqa: E402
 from brain.system_one.notice import Context, MemoryState  # noqa: E402
 from config.models import LLM  # noqa: E402
 

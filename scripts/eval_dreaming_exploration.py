@@ -43,9 +43,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from ollama import chat as ollama_chat  # noqa: E402
 
-from brain.memory import Memory  # noqa: E402
-from brain.memory.dreaming import Dreaming, DreamingStore, ExperienceQueue  # noqa: E402
-from brain.memory.dreaming.consolidation import _load_json_object  # noqa: E402
+from brain. import Memory  # noqa: E402
+from brain..dreaming import Dreaming, DreamingStore, ExperienceQueue  # noqa: E402
+from brain..dreaming.consolidation import _load_json_object  # noqa: E402
 from config.models import LLM  # noqa: E402
 
 CASES = [

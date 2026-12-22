@@ -9,8 +9,8 @@ from datetime import UTC, datetime
 
 import pytest
 
-from brain.memory import Memory
-from brain.memory.dreaming import (
+from brain. import Memory
+from brain..dreaming import (
     Dreaming,
     DreamingStore,
     ExperienceQueue,
@@ -234,7 +234,7 @@ def test_crash_during_commit_forgetting_rolls_back_atomically_and_recovers(
             event = queue.enqueue(
                 "User adopted a cat.", importance=1.0, source_id="src"
             )
-            import brain.memory.dreaming.store as store_module
+            import brain..dreaming.store as store_module
 
             def boom(*args, **kwargs):
                 raise RuntimeError("killed during forgetting")

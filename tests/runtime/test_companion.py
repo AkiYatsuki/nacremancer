@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from brain.memory import Memory
+from brain. import Memory
 from brain.system_one.notice_worker import NoticeJob
 from runtime.companion import (
     Companion,

@@ -8,8 +8,8 @@ from datetime import UTC, datetime
 
 import pytest
 
-from brain.memory import Memory
-from brain.memory.dreaming import Dreaming, DreamingStore, ExperienceQueue
+from brain. import Memory
+from brain..dreaming import Dreaming, DreamingStore, ExperienceQueue
 from relationship import ProposalRejected, Relationship
 from relationship.models import Subject
 from runtime.relationship_delivery import RelationshipProposalReceiver

@@ -11,9 +11,9 @@ from unittest.mock import patch
 
 import pytest
 
-from brain.memory import Memory
-from brain.memory.dreaming.queue import ExperienceQueue
-from brain.memory.dreaming.scheduler import (
+from brain. import Memory
+from brain..dreaming.queue import ExperienceQueue
+from brain..dreaming.scheduler import (
     SCHEDULED_FALLBACK_REASON,
     DreamingScheduler,
     ForegroundActivity,

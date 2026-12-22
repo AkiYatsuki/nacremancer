@@ -2,8 +2,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from brain.memory import Memory
-from brain.memory.context import (
+from brain. import Memory
+from brain..context import (
     build_recalled_context,
     estimate_tokens,
     inject_recall,
