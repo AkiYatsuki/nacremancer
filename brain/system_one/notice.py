@@ -9,7 +9,8 @@ from typing import Any, Protocol
 
 from ollama import SystemOneScoreAnswer, chat, systemone
 
-from brain.memory import Memory
+from brain. import Memory
+from brain..attribution import normalize_attribution
 from brain.relationship_extractor import extract_json
 from config.models import LLM, SYSTEM_ONE_MODEL
 from relationship import Relationship
@@ -250,21 +251,26 @@ def build_memory_prompt(context: Context, *, known: Sequence[str] = ()) -> str:
             "write the corrected sentence.\n\n"
         )
     return (
-        "You keep Ani's long-term memory about the user. Read only the user's lines.\n\n"
+        "You keep Ani's long-term memory about the user and Ani herself.\n\n"
         "Keep at most one thing Ani should recall later:\n"
         "- a fact the user states about themselves (name, birthday, allergy, pet, job, routine)\n"
         "- a preference or dislike\n"
         "- a plan or promise\n"
         "- an ongoing project\n"
-        "- a meaningful event that happened to the user\n\n"
-        "Ignore greetings, small talk, filler, transient moods, jokes, and anything "
-        "that is only about Ani. If the user states their name, record it. Do not "
-        "invent details the user did not state.\n\n"
-        'Write "content" as one short third-person sentence about the user, e.g. '
-        '"User loves jazz, especially Coltrane." If nothing qualifies, content is null. '
-        "Do not describe Ani or the conversation itself.\n\n"
+        "- a meaningful event or emotional experience of the user or of Ani\n\n"
+        "Roles are NOT identical: speaker is who said it; experiencer is whose "
+        "thought, feeling, or event it is; actor is who acted; subject is whose "
+        "experience or state the memory describes. Quoted speech or first-person "
+        "words do not decide the experiencer by themselves.\n\n"
+        "Ignore greetings, small talk, filler, transient moods, jokes, and facts "
+        "that Ani should not keep. Do not invent details.\n\n"
+        'Write "content" as one short third-person sentence naming the actual '
+        'subject, e.g. "User loves jazz, especially Coltrane." or "Ani felt '
+        'overwhelmed after learning she is a creation." If nothing qualifies, '
+        "content is null.\n\n"
         'Output ONLY JSON with keys: decision ("new" | "known" | "contradict"), '
-        "content, topic, keywords.\n\n"
+        "content, topic, keywords, and optional speaker, experiencer, actor, "
+        'subject (each "ani", "user", or null when unclear).\n\n'
         + known_block
         + f"Scene: {context.scene.strip()}\n"
         + f"Dialogue:\n{dialogue}\n\n"
@@ -314,12 +320,20 @@ def parse_memory_proposal(raw: str | dict[str, Any]) -> dict[str, Any] | None:
         )
     )
 
-    return {
+    result: dict[str, Any] = {
         "content": content.strip(),
         "topic": topic,
         "keywords": cleaned,
         "decision": decision,
     }
+    # Attribution keys are only present when the model supplied them, keeping
+    # the legacy proposal shape unchanged for existing callers.
+    for key in ("speaker", "experiencer", "actor", "subject"):
+        if key in raw:
+            value = normalize_attribution(raw.get(key))
+            if value is not None:
+                result[key] = value
+    return result
 
 
 def _normalize(text: str) -> str:
@@ -450,15 +464,24 @@ class MemoryState:
             proposal["topic"],
             proposal["content"],
         )
+        attribution = {
+            key: proposal[key]
+            for key in ("speaker", "experiencer", "actor", "subject")
+            if proposal.get(key) is not None
+        }
         experience = None
         if self._experience_queue is not None and self._shares_store():
-            experience = {"importance": self._experience_importance(context)}
+            experience = {
+                "importance": self._experience_importance(context),
+                **attribution,
+            }
         memory_id = self._memory.remember(
             proposal["content"],
             topic=proposal["topic"],
             keywords=proposal["keywords"],
             with_whom=context.with_whom,  # [WARN] 可能有问题, with whom 应该交给session来实现.
             experience=experience,
+            **attribution,
         )
         if self._experience_queue is not None and experience is None:
             self._capture_experience(context, proposal, memory_id)
@@ -491,6 +514,11 @@ class MemoryState:
             topic=proposal["topic"],
             keywords=proposal["keywords"],
             with_whom=context.with_whom,
+            **{
+                key: proposal[key]
+                for key in ("speaker", "experiencer", "actor", "subject")
+                if proposal.get(key) is not None
+            },
         )
 
     def _recall_known(self, context: Context) -> tuple[str, ...]:
