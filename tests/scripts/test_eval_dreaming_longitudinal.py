@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from brain.memory import Memory
-from brain.memory.dreaming import ExperienceQueue
+from brain. import Memory
+from brain..dreaming import ExperienceQueue
 from scripts.eval_dreaming_longitudinal import (
     FakeLongitudinalChat,
     _events_from_prompt,
@@ -249,13 +249,13 @@ def test_source_memory_mode_requires_source_db():
 
 
 def test_prompts_stay_within_small_model_context_with_many_memories():
-    from brain.memory.dreaming.consolidation import build_consolidation_prompt
-    from brain.memory.dreaming.exploration import build_exploration_prompt
-    from brain.memory.dreaming.models import Hypothesis
-    from brain.memory.dreaming.relationship_proposal import (
+    from brain..dreaming.consolidation import build_consolidation_prompt
+    from brain..dreaming.exploration import build_exploration_prompt
+    from brain..dreaming.models import Hypothesis
+    from brain..dreaming.relationship_proposal import (
         build_relationship_proposal_prompt,
     )
-    from brain.memory.dreaming.verification import (
+    from brain..dreaming.verification import (
         build_verification_prompt,
         estimate_tokens,
     )

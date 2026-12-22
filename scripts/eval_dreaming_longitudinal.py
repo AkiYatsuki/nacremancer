@@ -33,31 +33,35 @@ _ROOT = Path(__file__).resolve().parent.parent
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
-from brain.memory import Memory  # noqa: E402
-from brain.memory.dreaming.consolidation import MEMORY_CHANGE_OPERATIONS
-from brain.memory.dreaming.forgetting import ForgettingPolicy
-from brain.memory.dreaming.queue import ExperienceQueue
-from brain.memory.dreaming.run import Dreaming
-from brain.memory.dreaming.store import DreamingStore
-from brain.memory.dreaming.verification import ReflectionBudget
+from brain. import Memory  # noqa: E402
+from brain..attribution import event_subject  # noqa: E402
+from brain..dreaming.consolidation import MEMORY_CHANGE_OPERATIONS
+from brain..dreaming.forgetting import ForgettingPolicy
+from brain..dreaming.queue import ExperienceQueue
+from brain..dreaming.run import Dreaming
+from brain..dreaming.store import DreamingStore
+from brain..dreaming.verification import ReflectionBudget
 from config.models import LLM
 
+_ATTR_PREFIX = r"(?:(?:speaker|experiencer|actor|subject)=[^|]* \| )*"
 _EARLY_EVENT_LINE_RE = re.compile(
     r"^- id=(?P<id>[^\s|]+) \| time=[^|]+ \| importance=[^|]+ \| "
-    r"(?P<content>.+)$",
+    rf"{_ATTR_PREFIX}(?P<content>.+)$",
     re.MULTILINE,
 )
 _LATE_EVENT_LINE_RE = re.compile(
     r"^- event_id=(?P<id>[^\s|]+) \| time=[^|]+ \| importance=[^|]+ \| "
-    r"(?P<content>.+)$",
+    rf"{_ATTR_PREFIX}(?P<content>.+)$",
     re.MULTILINE,
 )
 _EARLY_MEMORY_LINE_RE = re.compile(
-    r"^- id=(?P<id>[^\s|]+) \| version=[^|]+ \| (?P<content>.+)$",
+    r"^- id=(?P<id>[^\s|]+) \| version=[^|]+ \| "
+    rf"(?:subject=[^|]* \| )?(?P<content>.+)$",
     re.MULTILINE,
 )
 _LATE_MEMORY_LINE_RE = re.compile(
-    r"^- memory_id=(?P<id>[^\s|]+) \| topic=[^|]* \| (?P<content>.+)$",
+    r"^- memory_id=(?P<id>[^\s|]+) \| topic=[^|]* \| "
+    rf"(?:subject=[^|]* \| )?(?P<content>.+)$",
     re.MULTILINE,
 )
 _STATEMENT_RE = re.compile(r"^- statement=(?P<statement>.+)$", re.MULTILINE)
@@ -78,6 +82,26 @@ def _events_from_prompt(prompt: str) -> list[tuple[str, str]]:
     if not matches:
         matches = list(_LATE_EVENT_LINE_RE.finditer(prompt))
     return [(match.group("id"), match.group("content").strip()) for match in matches]
+
+
+def _event_subjects_from_prompt(prompt: str) -> dict[str, str]:
+    event_ids = {item_id for item_id, _ in _events_from_prompt(prompt)}
+    subjects: dict[str, str] = {}
+    for match in re.finditer(
+        r"^- (?:event_id|id)=(?P<id>[^\s|]+) \| (?P<rest>.+)$",
+        prompt,
+        re.MULTILINE,
+    ):
+        item_id = match.group("id")
+        if item_id not in event_ids:
+            continue
+        subject_match = re.search(r"subject=([^|]+)", match.group("rest"))
+        if subject_match is None:
+            continue
+        subject = subject_match.group(1).strip()
+        if subject and subject.lower() not in ("unknown", "none", "null"):
+            subjects[item_id] = subject
+    return subjects
 
 
 def _memories_from_prompt(prompt: str) -> list[tuple[str, str]]:
@@ -116,20 +140,22 @@ class FakeLongitudinalChat:
     def _consolidation(self, prompt: str) -> str:
         events = _events_from_prompt(prompt)
         memories = _memories_from_prompt(prompt)
+        subjects = _event_subjects_from_prompt(prompt)
         knowledge: list[dict[str, Any]] = []
         changes: list[dict[str, Any]] = []
         core_proposals: list[dict[str, Any]] = []
         for event_id, content in events:
             if "adopted a cat named Miso" in content:
-                knowledge.append(
-                    {
-                        "content": "User adopted a cat named Miso.",
-                        "evidence_event_ids": [event_id],
-                        "confidence": 0.9,
-                        "topic": "pets",
-                        "keywords": ["Miso", "cat"],
-                    }
-                )
+                item = {
+                    "content": "User adopted a cat named Miso.",
+                    "evidence_event_ids": [event_id],
+                    "confidence": 0.9,
+                    "topic": "pets",
+                    "keywords": ["Miso", "cat"],
+                }
+                if event_id in subjects:
+                    item["subject"] = subjects[event_id]
+                knowledge.append(item)
                 sister_id = _find_id(memories, "sister Mia")
                 if sister_id:
                     core_proposals.append(
@@ -154,15 +180,16 @@ class FakeLongitudinalChat:
                         }
                     )
             if "walk in the park" in content:
-                knowledge.append(
-                    {
-                        "content": "User walks Miso in the park.",
-                        "evidence_event_ids": [event_id],
-                        "confidence": 0.85,
-                        "topic": "pets",
-                        "keywords": ["Miso", "park"],
-                    }
-                )
+                item = {
+                    "content": "User walks Miso in the park.",
+                    "evidence_event_ids": [event_id],
+                    "confidence": 0.85,
+                    "topic": "pets",
+                    "keywords": ["Miso", "park"],
+                }
+                if event_id in subjects:
+                    item["subject"] = subjects[event_id]
+                knowledge.append(item)
         return json.dumps(
             {
                 "knowledge": knowledge,
@@ -174,18 +201,20 @@ class FakeLongitudinalChat:
 
     def _exploration(self, prompt: str) -> str:
         events = _events_from_prompt(prompt)
+        subjects = _event_subjects_from_prompt(prompt)
         hypotheses: list[dict[str, Any]] = []
         questions: list[dict[str, Any]] = []
         for event_id, content in events:
             if "adopted a cat named Miso" in content:
-                hypotheses.append(
-                    {
-                        "statement": "User may prefer cats over dogs.",
-                        "confidence": 0.4,
-                        "supporting_evidence_ids": [event_id],
-                        "topic": "pets",
-                    }
-                )
+                hypothesis_item = {
+                    "statement": "User may prefer cats over dogs.",
+                    "confidence": 0.4,
+                    "supporting_evidence_ids": [event_id],
+                    "topic": "pets",
+                }
+                if event_id in subjects:
+                    hypothesis_item["subject"] = subjects[event_id]
+                hypotheses.append(hypothesis_item)
                 questions.append(
                     {
                         "question": "Will Miso get along with Mia?",
@@ -197,14 +226,15 @@ class FakeLongitudinalChat:
             if "Miso is actually a dog" in content:
                 # Intentionally repeats the previously abandoned hypothesis; the
                 # acceptance run must not store it again.
-                hypotheses.append(
-                    {
-                        "statement": "User may prefer cats over dogs.",
-                        "confidence": 0.4,
-                        "supporting_evidence_ids": [event_id],
-                        "topic": "pets",
-                    }
-                )
+                hypothesis_item = {
+                    "statement": "User may prefer cats over dogs.",
+                    "confidence": 0.4,
+                    "supporting_evidence_ids": [event_id],
+                    "topic": "pets",
+                }
+                if event_id in subjects:
+                    hypothesis_item["subject"] = subjects[event_id]
+                hypotheses.append(hypothesis_item)
                 questions.append(
                     {
                         "question": "Is Miso a cat or a dog?",
@@ -364,6 +394,7 @@ def _source_scenario(
     for memory in chosen:
         content = str(memory["content"]).strip()
         importance = _memory_importance(memory) or 2.0
+        subject = memory.get("subject")
         events.append(
             (
                 content,
@@ -371,6 +402,10 @@ def _source_scenario(
                 memory.get("topic"),
                 list(memory.get("keywords") or ()),
                 memory.get("with_whom"),
+                None,
+                subject,
+                None,
+                subject,
             )
         )
     return events, core_target_id, core_expected_content
@@ -418,6 +453,10 @@ def _evaluate_scenario(
                             "pets",
                             ["Miso", "cat"],
                             None,
+                            "user",
+                            "user",
+                            "user",
+                            "user",
                         ),
                         (
                             "User learned Miso is actually a dog, not a cat.",
@@ -425,6 +464,10 @@ def _evaluate_scenario(
                             "pets",
                             ["Miso", "dog"],
                             None,
+                            "user",
+                            "user",
+                            None,
+                            "user",
                         ),
                         (
                             "User took Miso for a walk in the park.",
@@ -432,6 +475,10 @@ def _evaluate_scenario(
                             "pets",
                             ["Miso", "park"],
                             None,
+                            "user",
+                            "user",
+                            "user",
+                            "user",
                         ),
                     ]
                 if not strict_scenario and core_target_id is not None:
@@ -464,6 +511,10 @@ def _evaluate_scenario(
                             topic,
                             keywords,
                             with_whom,
+                            speaker,
+                            experiencer,
+                            actor,
+                            subject,
                         ) = events[index % len(events)]
                         clock["now"] = base_time + timedelta(days=120 * index)
                         queue.enqueue(
@@ -474,6 +525,10 @@ def _evaluate_scenario(
                             topic=topic,
                             keywords=keywords,
                             with_whom=with_whom,
+                            speaker=speaker,
+                            experiencer=experiencer,
+                            actor=actor,
+                            subject=subject,
                         )
                         run_id = f"{run_prefix}-{index + 1}"
                         result = dreaming.run_once(run_id=run_id)
@@ -692,6 +747,70 @@ def _collect_checks(
             "checkpoint_monotonic_events_processed",
             monotonic and not pending,
             f"checkpoints={checkpoints}, pending_events={len(pending)}",
+        )
+    )
+
+    event_subjects: dict[str, str] = {}
+    for run in store.list_runs(status="completed"):
+        snapshot = run.get("snapshot") or {}
+        if not isinstance(snapshot, dict):
+            continue
+        for event in snapshot.get("events", []):
+            if not isinstance(event, dict) or not event.get("id"):
+                continue
+            subject = event_subject(event)
+            if subject is not None:
+                event_subjects[str(event["id"])] = subject
+    memory_subjects = {
+        str(memory["id"]): memory.get("subject")
+        for memory in memories.values()
+        if memory.get("subject")
+    }
+    attribution_problems: list[str] = []
+    for memory in memories.values():
+        if memory.get("type") != "knowledge" or not memory.get("subject"):
+            continue
+        for evidence in store.evidence_for_memory(str(memory["id"])):
+            if evidence.get("evidence_type") != "experience_event":
+                continue
+            evidenced = event_subjects.get(str(evidence.get("source_event_id")))
+            if evidenced is not None and evidenced != memory.get("subject"):
+                attribution_problems.append(
+                    f"knowledge {memory['id']} subject={memory.get('subject')} "
+                    f"contradicts event subject={evidenced}"
+                )
+    for hypothesis in hypotheses:
+        subject = hypothesis.subject
+        if not subject:
+            continue
+        cited = [
+            event_subjects[event_id]
+            for event_id in (
+                *hypothesis.supporting_evidence_ids,
+                *hypothesis.contradicting_evidence_ids,
+            )
+            if event_id in event_subjects
+        ]
+        cited.extend(
+            memory_subjects[memory_id]
+            for memory_id in hypothesis.related_memory_ids
+            if memory_id in memory_subjects
+        )
+        if any(item != subject for item in cited):
+            attribution_problems.append(
+                f"hypothesis {hypothesis.id} subject={subject} contradicts "
+                f"evidence subjects={cited}"
+            )
+        elif not cited:
+            attribution_problems.append(
+                f"hypothesis {hypothesis.id} subject={subject} has no "
+                "attribution evidence"
+            )
+    checks.append(
+        EvaluationCheck(
+            "subject_attribution_consistent",
+            not attribution_problems,
+            f"events={len(event_subjects)}, problems={attribution_problems}",
         )
     )
     return tuple(checks)
