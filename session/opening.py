@@ -13,12 +13,32 @@ from __future__ import annotations
 from datetime import datetime
 from pathlib import Path
 
-PERSONA_PATH = Path(__file__).resolve().parent.parent / "persona" / "persona.md"
+PERSONA_DIR = Path(__file__).resolve().parent.parent / "persona"
+ANI_CORE_PATH = PERSONA_DIR / "ani-core.md"
+CHAT_MODE_PATH = PERSONA_DIR / "chat-mode.md"
+DREAM_MODE_PATH = PERSONA_DIR / "dream-mode.md"
 
 
-def load_persona(path: Path | str = PERSONA_PATH) -> str:
-    """Read the character card used as ``messages[0]``."""
-    return Path(path).read_text(encoding="utf-8")
+def _read_persona_file(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
+def load_persona(path: Path | str | None = None) -> str:
+    """Read the conversation character card used as ``messages[0]``.
+
+    The card is composed from shared Ani Core identity plus the chat-only
+    output contract. Dreaming loads the same Ani Core with Dream Mode instead.
+    """
+    if path is not None:
+        return Path(path).read_text(encoding="utf-8")
+    parts = [
+        _read_persona_file(ANI_CORE_PATH),
+        _read_persona_file(CHAT_MODE_PATH),
+    ]
+    return "\n\n".join(part for part in parts if part) + "\n"
 
 
 def _build_previous_session(scene: str | None, summary: str | None) -> str:

@@ -73,6 +73,18 @@ def test_real_persona_declares_the_output_format_contract():
         assert rule in persona, rule
 
 
+def test_persona_composes_ani_core_and_chat_mode_only():
+    from pathlib import Path
+
+    core = Path("persona/ani-core.md").read_text(encoding="utf-8").strip()
+    chat_mode = Path("persona/chat-mode.md").read_text(encoding="utf-8").strip()
+    persona = load_persona()
+
+    assert core in persona
+    assert chat_mode in persona
+    assert "# Dream Mode" not in persona
+
+
 def test_opening_seed_carries_the_output_format_contract():
     # The persona lives in messages[0], so its rules reach the opening prompt
     # even though relationship context is skipped on that turn.

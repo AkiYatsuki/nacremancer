@@ -1,6 +1,6 @@
 """Re-measure the fresh-user opening for issue #33.
 
-Builds the exact opening prompt ``chat.py`` uses — ``persona.md`` plus the
+Builds the exact opening prompt ``chat.py`` uses — Ani Core + chat mode plus the
 ``[Runtime Event: USER_CONNECTED]`` line — and samples it at several
 temperatures. There is no relationship record on this turn and, by design,
 no assistant carrier to inject relationship context into

@@ -38,10 +38,9 @@ from relationship.render import (  # noqa: E402
     relationship_context,
 )
 from session.history import append_user  # noqa: E402
+from session.opening import load_persona  # noqa: E402
 
-PERSONA = (Path(__file__).resolve().parent.parent / "persona" / "persona.md").read_text(
-    encoding="utf-8"
-)
+PERSONA = load_persona()
 SEED = (
     PERSONA + "\n\n[Runtime Event: USER_CONNECTED]\nIt is now 23:40, deep night.\n"
     "The user has connected. Initiate a natural conversation."
