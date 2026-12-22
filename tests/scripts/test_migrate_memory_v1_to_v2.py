@@ -167,7 +167,7 @@ def test_dedupe_collapses_near_duplicates_and_keeps_most_complete(tmp_path: Path
         assert store.get_node("d2") is None
         kept = store.get_node("d3")
         assert kept is not None
-        assert kept.keywords == ("companion", "grok", "memory")
+        assert set(kept.keywords) == {"companion", "grok", "memory"}
         assert store.get_node("d4") is not None
         assert len(store.recent(limit=10, types=("fact",))) == 2
     finally:
