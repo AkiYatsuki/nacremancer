@@ -66,6 +66,52 @@ def _build_previous_session(scene: str | None, summary: str | None) -> str:
     return "\n".join(lines)
 
 
+def format_runtime_time(now: datetime, period: str) -> str:
+    """One-line wall-clock statement shared by the seed and per-turn refresh."""
+    return f"It is now {now:%H:%M}, {period}."
+
+
+def _latest_user_index(messages: list[dict]) -> int | None:
+    for index in range(len(messages) - 1, -1, -1):
+        if messages[index].get("role") == "user":
+            return index
+    return None
+
+
+def _latest_assistant_index(messages: list[dict]) -> int | None:
+    for index in range(len(messages) - 1, -1, -1):
+        if messages[index].get("role") == "assistant":
+            return index
+    return None
+
+
+def inject_current_time(
+    messages: list[dict],
+    *,
+    now: datetime,
+    period: str,
+) -> list[dict]:
+    """Attach the current wall-clock time to the volatile tail.
+
+    The opening seed carries the time once, but it sits at the top of a growing
+    context and goes stale in a long session. Putting a fresh block on the
+    latest assistant turn (immediately before the current user message) keeps
+    "what time is it now" accurate without touching ``messages[0]``.
+    """
+    output = [dict(message) for message in messages]
+    user_index = _latest_user_index(output)
+    carrier = _latest_assistant_index(output)
+    if carrier is None or user_index is None or carrier > user_index:
+        return output
+
+    payload = f"<current_time>\n{format_runtime_time(now, period)}\n</current_time>"
+    prior = output[carrier].get("content")
+    output[carrier]["content"] = (
+        f"{prior}\n\n{payload}" if isinstance(prior, str) and prior else payload
+    )
+    return output
+
+
 def build_opening_seed(
     persona: str,
     *,
@@ -82,7 +128,7 @@ def build_opening_seed(
     seed = (
         persona
         + "\n\n[Runtime Event: USER_CONNECTED]\n"
-        + f"It is now {now:%H:%M}, {period}.\n"
+        + f"{format_runtime_time(now, period)}\n"
     )
     previous = _build_previous_session(previous_scene, previous_summary)
     if previous:

@@ -199,7 +199,7 @@ def sanitize(text: str) -> str:
 # and content) so nothing reaches sentence splitting, emotion analysis, TTS,
 # history, or the archive.
 
-CONTEXT_BLOCK_TAGS = ("session_state", "recalled_context")
+CONTEXT_BLOCK_TAGS = ("session_state", "recalled_context", "current_time")
 
 
 def _match_open_tag(text: str) -> tuple[str, str] | None:

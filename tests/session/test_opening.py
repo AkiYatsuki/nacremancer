@@ -10,7 +10,11 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from session.opening import build_opening_seed, load_persona
+from session.opening import (
+    build_opening_seed,
+    inject_current_time,
+    load_persona,
+)
 
 NOW = datetime(2026, 1, 2, 23, 40)
 PERIOD = "deep night"
@@ -23,6 +27,34 @@ OUTPUT_FORMAT_RULES = (
     "Do not set a scene.",
     "Do not invent a shared past, a meeting story, or earlier conversations.",
 )
+
+
+def test_inject_current_time_attaches_to_latest_assistant_turn():
+    messages = [
+        {"role": "user", "content": "seed"},
+        {"role": "assistant", "content": "hey"},
+        {"role": "user", "content": "what time is it?"},
+    ]
+
+    output = inject_current_time(messages, now=NOW, period=PERIOD)
+
+    assert (
+        "<current_time>\nIt is now 23:40, deep night.\n</current_time>"
+        in output[1]["content"]
+    )
+    assert output[2] == messages[2]
+    assert messages[1]["content"] == "hey"
+
+
+def test_inject_current_time_skips_without_assistant_carrier():
+    messages = [
+        {"role": "user", "content": "seed"},
+        {"role": "user", "content": "hello"},
+    ]
+
+    output = inject_current_time(messages, now=NOW, period=PERIOD)
+
+    assert output == messages
 
 
 def test_opening_seed_has_no_previous_session_block_by_default():

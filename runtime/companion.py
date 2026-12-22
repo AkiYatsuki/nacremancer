@@ -20,10 +20,10 @@ from datetime import datetime
 import ollama
 from fishaudio import FishAudio
 
-from brain.memory import Memory
-from brain.memory.context import inject_recall
-from brain.memory.dreaming import ExperienceQueue
-from brain.memory.dreaming.scheduler import DreamingScheduler, ForegroundActivity
+from brain. import Memory
+from brain..context import inject_recall
+from brain..dreaming import ExperienceQueue
+from brain..dreaming.scheduler import DreamingScheduler, ForegroundActivity
 from brain.system_one.notice import Context, notice
 from brain.system_one.notice_worker import (
     NOTICE_MAX_WORKERS,
@@ -32,7 +32,6 @@ from brain.system_one.notice_worker import (
 )
 from config.models import LLM as CHAT_MODEL
 from relationship import Relationship
-from runtime.relationship_delivery import relationship_context_for
 from relationship.render import (
     ensure_identity,
     ensure_record_after_interaction,
@@ -40,8 +39,9 @@ from relationship.render import (
     relationship_context,
     run_session_boundary,
 )
+from runtime.relationship_delivery import relationship_context_for
 from session import continuity
-from session.opening import build_opening_seed, load_persona
+from session.opening import build_opening_seed, inject_current_time, load_persona
 from session.session import Session
 from voice.api.stream import Player
 from voice.playback import PlaybackWorker
@@ -97,9 +97,25 @@ def _prompt_with_recall(
     about last time?”) fall back to that person's most recent memories.
     """
     if memory is None:
+        logger.debug("recall | memory unavailable; skipping query=%r", query)
         return messages
     try:
-        return inject_recall(messages, memory.recall(query, with_whom=with_whom))
+        entries = memory.recall(query, with_whom=with_whom)
+        logger.debug(
+            "recall | query=%r with_whom=%s entries=%d",
+            query,
+            with_whom,
+            len(entries),
+        )
+        if entries:
+            logger.debug(
+                "recall | matches=%s",
+                [
+                    f"{entry.topic or 'untitled'}: {entry.content[:60]!r}"
+                    for entry in entries
+                ],
+            )
+        return inject_recall(messages, entries)
     except Exception:  # recall is best-effort
         logger.debug("recall injection failed", exc_info=True)
         return messages
@@ -414,7 +430,13 @@ class Companion:
 
     def turn(self, user_input: str) -> None:
         """Build the prompt for one turn, speak the reply, and persist it."""
-        logger.debug("turn %d | user=%r", self.session.turns + 1, user_input)
+        now = datetime.now()
+        logger.debug(
+            "turn %d | time=%s user=%r",
+            self.session.turns + 1,
+            now.strftime("%H:%M"),
+            user_input,
+        )
         self.foreground.user_message()
         self.foreground.interaction_started()
         try:
@@ -433,16 +455,20 @@ class Companion:
                     logger.debug("relationship record creation failed", exc_info=True)
 
             print("Ani:", flush=True)
-            prompt = _with_relationship_context(
-                self.relationship,
-                _prompt_with_recall(
-                    self.memory,
-                    self.session.messages,
-                    user_input,
-                    with_whom=self.target_id,
+            prompt = inject_current_time(
+                _with_relationship_context(
+                    self.relationship,
+                    _prompt_with_recall(
+                        self.memory,
+                        self.session.messages,
+                        user_input,
+                        with_whom=self.target_id,
+                    ),
+                    target_id=self.target_id,
+                    owner_id=self.owner_id,
                 ),
-                target_id=self.target_id,
-                owner_id=self.owner_id,
+                now=now,
+                period=period_for(now.hour),
             )
             logger.debug("prompt | messages=%d", len(prompt))
             reply = self.speaker.speak(prompt, self.session.scene().description)
