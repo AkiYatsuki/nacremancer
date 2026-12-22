@@ -59,17 +59,34 @@ RELATIONSHIP_CRITERIA = (
     "Definitely changed: a major change in the relationship.",
 )
 
+# Memory decisions. ``abstain`` writes nothing, ``known`` writes nothing (the
+# fact is already stored), ``new`` writes one fact after a duplicate check, and
+# ``contradict`` writes the new observation without overwriting old memory
+# (revision stays with dreaming). Unknown/missing decisions are rejected rather
+# than defaulting to ``new``.
+MEMORY_DECISIONS = ("abstain", "new", "known", "contradict")
+
+# Recall used for the write-time duplicate check. Recall is not a uniqueness
+# guarantee: it is a best-effort guard before appending a new fact.
+MEMORY_RECALL_LIMIT = 5
+
 
 @dataclass(frozen=True)
 class Context:
     """One turn's inputs for the notice stage.
 
-    ``history`` is the recent multi-round window (oldest first, ``role`` /
-    ``content``), so a short line can be read against the turns it depends on
-    ("he just left" only means something if someone was here). ``dialogue`` is
-    the latest exchange as ``speaker -> text`` and is the fallback when no
-    history is supplied. ``previous`` carries the last known state render
-    (scene, relationship) so a state can compare this turn against it.
+    The input boundary is explicit. ``new_turn`` holds the messages added in
+    this turn (the user message and its reply) and is the extraction target;
+    ``history`` holds the turns before it and is context only, used to resolve
+    references ("he just left" only means something if someone was here).
+    ``history`` + ``new_turn`` is the full recent window the scene and
+    relationship states still read. Callers that only pass ``history`` keep
+    the legacy full-window shape for those states.
+
+    ``dialogue`` is the latest exchange as ``speaker -> text`` and is the
+    fallback when no history/new_turn is supplied. ``previous`` carries the
+    last known state render (scene, relationship) so a state can compare this
+    turn against it.
     """
 
     scene: str
@@ -78,16 +95,53 @@ class Context:
     previous: Mapping[str, str] = field(default_factory=dict)
     with_whom: str | None = None
     importance: float | None = None
+    new_turn: Sequence[Mapping[str, Any]] = ()
+    session_id: str | None = None
+    turn_id: int | None = None
+
+    def current_turn(self) -> tuple[Mapping[str, Any], ...]:
+        """Messages to extract from: ``new_turn`` when supplied.
+
+        A legacy context built from a full window only keeps the newest user
+        exchange as the target, never the whole window.
+        """
+        if self.new_turn:
+            return tuple(self.new_turn)
+        if self.history:
+            return _latest_exchange(self.history)
+        if self.dialogue:
+            return _dialogue_turns(self.dialogue)
+        return ()
+
+    def prior_turns(self) -> tuple[Mapping[str, Any], ...]:
+        """Turns before the current turn; context only, never an extraction target."""
+        if self.new_turn:
+            return tuple(self.history)
+        if self.history:
+            history = tuple(self.history)
+            current = self.current_turn()
+            return history[: len(history) - len(current)]
+        return ()
 
     def render_dialogue(self) -> str:
-        """Dialogue text for prompts; history wins when present."""
+        """Full recent dialogue for scene/relationship prompts; history wins."""
+        if self.new_turn:
+            return _render_turns(tuple(self.history) + tuple(self.new_turn))
         if self.history:
             return _render_turns(self.history)
         return _render_dialogue(self.dialogue)
 
+    def render_current_turn(self) -> str:
+        """Current turn only, for the memory extraction target."""
+        return _render_turns(self.current_turn())
+
+    def render_history(self) -> str:
+        """Prior turns only, for memory context."""
+        return _render_turns(self.prior_turns())
+
     def latest_user_text(self) -> str:
-        """Newest user line, used as the recall query for memory."""
-        for turn in reversed(list(self.history)):
+        """Newest user line in the current turn, used as the recall query."""
+        for turn in reversed(self.current_turn()):
             if turn.get("role") == "user":
                 text = str(turn.get("content", "")).strip()
                 if text:
@@ -100,20 +154,24 @@ class Context:
         history: Sequence[Mapping[str, Any]],
         *,
         scene: str,
+        new_turn: Sequence[Mapping[str, Any]] = (),
         with_whom: str | None = None,
         previous: Mapping[str, str] | None = None,
+        session_id: str | None = None,
+        turn_id: int | None = None,
     ) -> "Context":
         """Build a context from an immutable turn snapshot plus live state.
 
-        The notice worker snapshots ``history`` on the main thread, so a later
-        turn cannot leak into an earlier notice, but passes the *current* scene
-        and previous state read when the worker actually runs. That way each
-        notice sees the result of the notice before it instead of a stale
-        snapshot taken at enqueue time.
+        The notice worker snapshots ``history`` and ``new_turn`` on the main
+        thread, so a later turn cannot leak into an earlier notice, but passes
+        the *current* scene and previous state read when the worker actually
+        runs. That way each notice sees the result of the notice before it
+        instead of a stale snapshot taken at enqueue time.
         """
-        history = tuple(history)
+        frozen_history = _freeze_turns(history)
+        frozen_new_turn = _freeze_turns(new_turn)
         dialogue: dict[str, str] = {}
-        for turn in history:
+        for turn in (*frozen_history, *frozen_new_turn):
             role = turn.get("role")
             if role == "user":
                 dialogue["User"] = str(turn.get("content", "")).strip()
@@ -122,9 +180,12 @@ class Context:
         return cls(
             scene=scene,
             dialogue=dialogue,
-            history=history,
+            history=frozen_history,
+            new_turn=frozen_new_turn,
             previous=dict(previous or {}),
             with_whom=with_whom,
+            session_id=session_id,
+            turn_id=turn_id,
         )
 
     @classmethod
@@ -143,16 +204,36 @@ class Context:
         (scene, relationship) the states compare this turn against.
         """
         scene = session.scene()
+        history, new_turn = _split_latest_turn(session.context(rounds=rounds))
         return cls.from_turns(
-            session.context(rounds=rounds),
+            history,
+            new_turn=new_turn,
             scene=scene.description,
             with_whom=scene.who,
             previous=previous,
+            session_id=getattr(session, "session_id", None),
+            turn_id=session.turns,
         )
 
-    def state(self) -> dict[str, Any]:
-        """The ``systemone`` state payload, shared by the gate and the eval."""
-        dialogue = list(self.history) if self.history else dict(self.dialogue)
+    def state(self, *, scope: str = "window") -> dict[str, Any]:
+        """The ``systemone`` state payload, shared by the gate and the eval.
+
+        ``scope="new_turn"`` restricts ``current_dialogue`` to this turn's
+        messages so a gate for memory never scores stale window content.
+        """
+        if scope == "new_turn":
+            if self.new_turn:
+                dialogue: Any = list(self.new_turn)
+            elif self.history:
+                dialogue = list(self.current_turn())
+            else:
+                dialogue = dict(self.dialogue)
+        elif self.new_turn:
+            dialogue = list(self.history) + list(self.new_turn)
+        elif self.history:
+            dialogue = list(self.history)
+        else:
+            dialogue = dict(self.dialogue)
         return {
             "scene": self.scene,
             "context": dict(self.previous),
@@ -194,6 +275,49 @@ def build_score_question(name: str, criteria: Sequence[str]) -> dict[str, Any]:
 _SPEAKERS = {"user": "User", "assistant": "Ani"}
 
 
+def _freeze_turns(
+    turns: Sequence[Mapping[str, Any]],
+) -> tuple[Mapping[str, Any], ...]:
+    """Copy turns into an immutable snapshot of ``role``/``content`` mappings."""
+    return tuple(dict(turn) for turn in turns)
+
+
+def _dialogue_turns(
+    dialogue: Mapping[str, str],
+) -> tuple[Mapping[str, Any], ...]:
+    turns: list[Mapping[str, Any]] = []
+    for speaker, text in dialogue.items():
+        text = str(text).strip()
+        if not text:
+            continue
+        key = speaker.strip().lower()
+        role = "user" if key in ("user", "you") else "assistant"
+        if key not in ("user", "you", "ani", "assistant"):
+            role = key or "assistant"
+        turns.append({"role": role, "content": text})
+    return tuple(turns)
+
+
+def _latest_exchange(
+    turns: Sequence[Mapping[str, Any]],
+) -> tuple[Mapping[str, Any], ...]:
+    """The newest user message plus any assistant turns after it."""
+    frozen = tuple(turns)
+    for index in range(len(frozen) - 1, -1, -1):
+        if str(frozen[index].get("role", "")).strip().lower() == "user":
+            return frozen[index:]
+    return frozen
+
+
+def _split_latest_turn(
+    turns: Sequence[Mapping[str, Any]],
+) -> tuple[tuple[Mapping[str, Any], ...], tuple[Mapping[str, Any], ...]]:
+    """Split a window into ``(history, new_turn)`` at the newest user message."""
+    frozen = _freeze_turns(turns)
+    current = _latest_exchange(frozen)
+    return frozen[: len(frozen) - len(current)], current
+
+
 def _render_dialogue(dialogue: Mapping[str, str]) -> str:
     lines: list[str] = []
     for speaker, text in dialogue.items():
@@ -233,20 +357,23 @@ def _render_previous(
 def build_memory_prompt(context: Context, *, known: Sequence[str] = ()) -> str:
     """Build the persona-free prompt that asks for one memory entry.
 
-    ``known`` is the recall result for this turn. When the user repeats or
-    corrects something already stored, the model can answer ``known`` (skip) or
-    ``contradict`` (store the correction) instead of appending a duplicate.
+    The prompt has an explicit boundary: ``[CURRENT TURN - EXTRACTION
+    TARGET]`` is the only thing to extract from, while ``[HISTORY - CONTEXT
+    ONLY]`` is prior conversation for resolving references and must never be
+    re-extracted. ``known`` is the recall result for this turn.
     """
-    dialogue = context.render_dialogue() or "(empty)"
+    current = context.render_current_turn() or "(empty)"
+    history = context.render_history() or "(none)"
     known_block = ""
     if known:
         known_block = (
             "Already remembered about the user (do NOT store these again):\n"
             + "\n".join(f"- {text}" for text in known)
             + "\n\n"
-            'If the user is only repeating one of these, set "decision": "known". '
-            'If the user corrects one of these, set "decision": "contradict" and '
-            "write the corrected sentence.\n\n"
+            'If CURRENT TURN only repeats one of these, set "decision": "known" '
+            "and content null. If CURRENT TURN conflicts with one of these, set "
+            '"decision": "contradict" and write the new fact without rewriting '
+            "the old memory.\n\n"
         )
     return (
         "You keep Ani's long-term memory about the user and Ani herself.\n\n"
@@ -262,22 +389,58 @@ def build_memory_prompt(context: Context, *, known: Sequence[str] = ()) -> str:
         'subject, e.g. "User loves jazz, especially Coltrane." or "Ani felt '
         'overwhelmed after learning she is a creation." If nothing qualifies, '
         "content is null.\n\n"
-        'Output ONLY JSON with keys: decision ("new" | "known" | "contradict"), '
-        "content, topic, keywords.\n\n"
+        "Self-contained Facts and Entity Attribution\n\n"
+        "Extracted facts must preserve the correct subject.\n\n"
+        "When CURRENT TURN uses pronouns or implicit subjects,\n"
+        "resolve them using HISTORY if there is a clear antecedent.\n\n"
+        "Explicitly name the resolved subject in the extracted content,\n"
+        "so the fact remains understandable independently of the conversation.\n\n"
+        "Do not assume that the subject is User merely because\n"
+        "User is the speaker.\n\n"
+        "If the referent is ambiguous, do not guess or assign\n"
+        "the information to User without evidence.\n\n"
+        "The speaker and the subject of a fact are not necessarily\n"
+        "the same person.\n\n"
+        "Example:\n\n"
+        "HISTORY:\n"
+        "User: My sister Mei is visiting next week.\n\n"
+        "CURRENT TURN:\n"
+        "User: She's allergic to peanuts.\n\n"
+        "OUTPUT:\n"
+        '{\n  "decision": "new",\n'
+        '  "content": "User\'s sister Mei is allergic to peanuts."\n}\n\n'
+        'Output ONLY JSON with keys: decision ("abstain" | "new" | "known" | '
+        '"contradict"), content, topic, keywords.\n\n'
         + known_block
-        + f"Scene: {context.scene.strip()}\n"
-        + f"Dialogue:\n{dialogue}\n\n"
-        + "JSON:"
+        + f"Scene: {context.scene.strip()}\n\n"
+        + "[CURRENT TURN - EXTRACTION TARGET]\n"
+        + f"{current}\n\n"
+        + "[HISTORY - CONTEXT ONLY]\n"
+        + f"{history}\n\n"
+        + "[INSTRUCTION]\n"
+        + "Extract information from CURRENT TURN only.\n\n"
+        + "Use HISTORY only to resolve references\n"
+        + "and understand the current message.\n\n"
+        + "Do not re-extract facts from HISTORY.\n\n"
+        + "Do not treat Ani's replies as evidence of facts about the user.\n\n"
+        + 'If CURRENT TURN has nothing worth recording, set "decision": "abstain" '
+        "and content null.\n"
+        + 'If CURRENT TURN contains a new fact, set "decision": "new".\n'
+        + 'If CURRENT TURN is already recorded, set "decision": "known" and '
+        "content null.\n"
+        + 'If CURRENT TURN contradicts a remembered fact, set "decision": '
+        '"contradict" and write the new fact.\n\n' + "JSON:"
     )
 
 
 def parse_memory_proposal(raw: str | dict[str, Any]) -> dict[str, Any] | None:
-    """Return a normalized proposal, or ``None`` when nothing is worth keeping.
+    """Return a normalized proposal, or ``None`` when no entry should be written.
 
-    ``content`` is required; a null/blank content means the model abstained.
-    ``topic`` and ``keywords`` are optional and cleaned of blanks. ``decision``
-    is ``new`` / ``known`` / ``contradict``; ``known`` with content means the
-    model is correcting a stored memory, so the caller still writes it.
+    ``decision`` must be one of ``abstain`` / ``new`` / ``known`` /
+    ``contradict``; a missing or unknown decision is rejected rather than
+    defaulting to ``new``. ``abstain`` returns ``None``; ``content`` is
+    required for the remaining decisions, and blank content means nothing to
+    write. ``topic`` and ``keywords`` are optional and cleaned of blanks.
     """
     if isinstance(raw, str):
         try:
@@ -288,11 +451,13 @@ def parse_memory_proposal(raw: str | dict[str, Any]) -> dict[str, Any] | None:
         return None
 
     decision = raw.get("decision")
-    decision = (
-        decision.strip().lower()
-        if isinstance(decision, str) and decision.strip()
-        else "new"
-    )
+    if not isinstance(decision, str):
+        return None
+    decision = decision.strip().lower()
+    if decision not in MEMORY_DECISIONS:
+        return None
+    if decision == "abstain":
+        return None
 
     content = raw.get("content")
     # Blank content means the model abstained, including ``known`` with null.
@@ -410,6 +575,11 @@ class MemoryState:
     name = "memory"
     criteria = MEMORY_CRITERIA
     threshold = MEMORY_SCORE_THRESHOLD
+    # The extraction prompt itself decides abstain/new/known/contradict, so a
+    # separate score gate would make the same judgement twice and is bypassed.
+    # If a caller forces this state through a gate, only this turn is scored.
+    self_gating = True
+    gate_scope = "new_turn"
 
     def __init__(
         self,
@@ -436,19 +606,29 @@ class MemoryState:
         if proposal is None:
             logger.debug("memory | abstain")
             return
-        # ``known`` with content is a correction the model wants stored; only
-        # skip when the content merely restates a stored memory verbatim.
-        if proposal["decision"] == "known" and _covered(proposal["content"], known):
-            logger.debug("memory | skip duplicate | %s", proposal["content"])
+        decision = proposal.get("decision")
+        if decision not in MEMORY_DECISIONS or decision == "abstain":
+            logger.debug("memory | reject decision=%r", decision)
+            return
+        content = proposal["content"]
+        # Duplicate check runs for ``new`` and ``known`` (and ``contradict``)
+        # before any write: recall is best-effort, so the model may still echo
+        # a stored fact. ``known`` never writes; ``contradict`` appends the new
+        # fact without overwriting old memory (revision belongs to dreaming).
+        if _covered(content, known):
+            logger.debug("memory | skip duplicate | %s", content)
+            return
+        if decision == "known":
+            logger.debug("memory | skip known | %s", content)
             return
         logger.debug(
             "memory | write decision=%s topic=%r | %s",
-            proposal["decision"],
+            decision,
             proposal["topic"],
-            proposal["content"],
+            content,
         )
         self._memory.remember(
-            proposal["content"],
+            content,
             topic=proposal["topic"],
             keywords=proposal["keywords"],
             with_whom=context.with_whom,  # [WARN] 可能有问题, with whom 应该交给session来实现.
@@ -462,9 +642,13 @@ class MemoryState:
         if not query:
             return ()
         try:
-            entries = self._memory.recall(query, limit=3, with_whom=context.with_whom)
+            entries = self._memory.recall(
+                query, limit=MEMORY_RECALL_LIMIT, with_whom=context.with_whom
+            )
             if not entries and context.with_whom:
-                entries = self._memory.recall("", limit=3, with_whom=context.with_whom)
+                entries = self._memory.recall(
+                    "", limit=MEMORY_RECALL_LIMIT, with_whom=context.with_whom
+                )
         except Exception:  # recall is best-effort; never block the write path
             logger.debug("memory recall skipped", exc_info=True)
             return ()
@@ -683,31 +867,38 @@ class SystemOneScoreGate:
         self.last_scores = {}
         if not states:
             return {}
-        questions = {
-            state.name: build_score_question(state.name, state.criteria)
-            for state in states
-        }
-        response = self._systemone(
-            model=self._model,
-            state=context.state(),
-            questions=questions,
-        )
+        # States can scope their gate input (e.g. memory only scores this turn's
+        # messages). Group by scope so each group still shares one model call.
+        groups: dict[str, list[State]] = {}
+        for state in states:
+            scope = str(getattr(state, "gate_scope", "window"))
+            groups.setdefault(scope, []).append(state)
         decisions: dict[str, bool] = {}
         scores: dict[str, float] = {}
-        for state in states:
-            answer = response.answers[state.name]
-            if not isinstance(answer, SystemOneScoreAnswer):
-                raise TypeError(f"Expected Score answer for {state.name}")
-            passed = answer.score >= state.threshold
-            decisions[state.name] = passed
-            scores[state.name] = float(answer.score)
-            logger.debug(
-                "gate | %s score=%.2f threshold=%.2f -> %s",
-                state.name,
-                answer.score,
-                state.threshold,
-                "update" if passed else "skip",
+        for scope, group in groups.items():
+            questions = {
+                state.name: build_score_question(state.name, state.criteria)
+                for state in group
+            }
+            response = self._systemone(
+                model=self._model,
+                state=context.state(scope=scope),
+                questions=questions,
             )
+            for state in group:
+                answer = response.answers[state.name]
+                if not isinstance(answer, SystemOneScoreAnswer):
+                    raise TypeError(f"Expected Score answer for {state.name}")
+                passed = answer.score >= state.threshold
+                decisions[state.name] = passed
+                scores[state.name] = float(answer.score)
+                logger.debug(
+                    "gate | %s score=%.2f threshold=%.2f -> %s",
+                    state.name,
+                    answer.score,
+                    state.threshold,
+                    "update" if passed else "skip",
+                )
         self.last_scores = scores
         return decisions
 

@@ -25,14 +25,20 @@ NOTICE_MAX_WORKERS = int(os.environ.get("ANI_NOTICE_MAX_WORKERS", "1"))
 
 @dataclass(frozen=True)
 class NoticeJob:
-    """One turn's frozen dialogue, handed to the background notice worker.
+    """One turn's frozen input, handed to the background notice worker.
 
-    Only the turns are snapshotted on the main thread (so a later turn cannot
-    leak in). Scene and relationship are read when the worker actually runs, so
-    each notice sees the result of the notice before it.
+    ``new_turn`` is this turn's user message and reply (the extraction target);
+    ``history`` is the prior conversation for context only. Both are snapshotted
+    on the main thread (so a later turn cannot leak in). Scene and relationship
+    are read when the worker actually runs, so each notice sees the result of
+    the notice before it.
     """
 
-    history: tuple[dict, ...]
+    new_turn: tuple[dict, ...] = ()
+    history: tuple[dict, ...] = ()
+    session_id: str | None = None
+    turn_id: int | None = None
+    with_whom: str | None = None
 
 
 class NoticeWorker:
@@ -84,10 +90,25 @@ class NoticeWorker:
         self._started = True
         self._thread.start()
 
-    def submit(self, turns: Iterable[Mapping[str, Any]]) -> None:
-        """Freeze this turn's dialogue and queue it (non-blocking, main thread)."""
-        history = tuple(dict(turn) for turn in turns)
-        self._queue.put(NoticeJob(history=history))
+    def submit(
+        self,
+        new_turn: Iterable[Mapping[str, Any]],
+        *,
+        history: Iterable[Mapping[str, Any]] = (),
+        session_id: str | None = None,
+        turn_id: int | None = None,
+        with_whom: str | None = None,
+    ) -> None:
+        """Freeze this turn's input and queue it (non-blocking, main thread)."""
+        self._queue.put(
+            NoticeJob(
+                new_turn=tuple(dict(turn) for turn in new_turn),
+                history=tuple(dict(turn) for turn in history),
+                session_id=session_id,
+                turn_id=turn_id,
+                with_whom=with_whom,
+            )
+        )
 
     def stop(self) -> None:
         """Drain pending notice jobs so the last turn is persisted, then stop."""

@@ -11,26 +11,38 @@ class NoticeWorkerTest(unittest.TestCase):
         self.assertTrue(event.wait(2), message)
 
     def test_submit_freezes_turns_on_main_thread(self):
-        seen: list[tuple[dict, ...]] = []
+        seen = []
         ran = threading.Event()
 
         def run(job, before_lane):
             before_lane()
-            seen.append(job.history)
+            seen.append(job)
             ran.set()
 
         worker = NoticeWorker(run)
         worker.start()
         try:
-            turns = [{"role": "user", "content": "hi"}]
-            worker.submit(turns)
-            turns.append({"role": "assistant", "content": "late"})
-            turns[0]["content"] = "mutated"
+            new_turn = [{"role": "user", "content": "hi"}]
+            history = [{"role": "user", "content": "older"}]
+            worker.submit(
+                new_turn,
+                history=history,
+                session_id="s1",
+                turn_id=2,
+                with_whom="subj_user",
+            )
+            new_turn.append({"role": "assistant", "content": "late"})
+            new_turn[0]["content"] = "mutated"
+            history[0]["content"] = "mutated"
             self._wait(ran, "job never ran")
         finally:
             worker.stop()
 
-        self.assertEqual(seen, [({"role": "user", "content": "hi"},)])
+        self.assertEqual(seen[0].new_turn, ({"role": "user", "content": "hi"},))
+        self.assertEqual(seen[0].history, ({"role": "user", "content": "older"},))
+        self.assertEqual(seen[0].session_id, "s1")
+        self.assertEqual(seen[0].turn_id, 2)
+        self.assertEqual(seen[0].with_whom, "subj_user")
 
     def test_jobs_run_fifo(self):
         order: list[int] = []
@@ -38,7 +50,7 @@ class NoticeWorkerTest(unittest.TestCase):
 
         def run(job, before_lane):
             before_lane()
-            order.append(job.history[0]["content"])
+            order.append(job.new_turn[0]["content"])
             if len(order) == 3:
                 done.set()
 
@@ -77,7 +89,7 @@ class NoticeWorkerTest(unittest.TestCase):
 
         def run(job, before_lane):
             before_lane()
-            ran.append(job.history[0]["content"])
+            ran.append(job.new_turn[0]["content"])
             done.set()
 
         worker = NoticeWorker(run)
@@ -95,7 +107,7 @@ class NoticeWorkerTest(unittest.TestCase):
 
         def run(job, before_lane):
             before_lane()
-            if job.history[0]["content"] == "boom":
+            if job.new_turn[0]["content"] == "boom":
                 raise RuntimeError("boom")
             ran.set()
 

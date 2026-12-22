@@ -25,19 +25,20 @@ N+1, playback for turn N, and notice for turn N may all overlap.
 
 ## Threads and ownership
 
-| Thread           | Started per | Owns                                                      | Notes                                                            |
-| ---------------- | ----------- | --------------------------------------------------------- | ---------------------------------------------------------------- |
-| main             | process     | `input()`, `respond()`, `add_user`/`add_assistant`/`trim` | the only writer of the message window                            |
-| `produce`        | turn        | LLM stream → guarded sentences on `text_q`                | sets/clears `_chat_idle`; always ends with `text_q.put(None)`    |
-| `synthesize`     | turn        | kev `analyze` + TTS → this turn's `audio_q`               | serialized across turns by `_tts_lock` (one FishAudio client)    |
-| `PlaybackWorker` | process     | the single `ffplay`                                       | plays registered turns FIFO, one player per turn                 |
-| `notice` worker  | process     | runs `notice()` jobs FIFO                                 | snapshots dialogue on main; reads live scene/relationship on run |
-| notice lanes     | job         | `ThreadPoolExecutor(max_workers=NOTICE_MAX_WORKERS)`      | default 1 (see model caveat)                                     |
+| Thread           | Started per | Owns                                                      | Notes                                                                      |
+| ---------------- | ----------- | --------------------------------------------------------- | -------------------------------------------------------------------------- |
+| main             | process     | `input()`, `respond()`, `add_user`/`add_assistant`/`trim` | the only writer of the message window                                      |
+| `produce`        | turn        | LLM stream → guarded sentences on `text_q`                | sets/clears `_chat_idle`; always ends with `text_q.put(None)`              |
+| `synthesize`     | turn        | kev `analyze` + TTS → this turn's `audio_q`               | serialized across turns by `_tts_lock` (one FishAudio client)              |
+| `PlaybackWorker` | process     | the single `ffplay`                                       | plays registered turns FIFO, one player per turn                           |
+| `notice` worker  | process     | runs `notice()` jobs FIFO                                 | snapshots new_turn + history on main; reads live scene/relationship on run |
+| notice lanes     | job         | `ThreadPoolExecutor(max_workers=NOTICE_MAX_WORKERS)`      | default 1 (see model caveat)                                               |
 
 State safety:
 
 - `Session` guards scene read/write and mutations with one `RLock`. `messages`
-  is main-thread only (the worker never reads history — it gets a frozen copy).
+  is main-thread only (the worker never reads history — it gets a frozen copy of
+  the turn boundary: `new_turn` is the extraction target, `history` is context).
 - Memory/Relationship stores open with `check_same_thread=False` + `busy_timeout`;
   `sqlite3.threadsafety == 3` (serialized) makes the shared connection safe.
 
@@ -72,7 +73,11 @@ The server has `OLLAMA_NUM_PARALLEL=2`.
 - Parallel notice on the real prompts: 9.0s → 5.6s (~1.6x) — good throughput,
   but it is what saturated the model above.
 - Memory self-gate (LLM abstain, no kev gate): precision 0.94 / recall 0.89.
-  The kev gate is 1.00 / 0.89. The gate earns its keep; keep it.
+  The kev gate is 1.00 / 0.89. That measurement predates the current-turn-only
+  boundary. Memory now self-gates on the current-turn-only prompt and returns
+  abstain/new/known/contradict; the standalone memory score gate is bypassed by
+  default (kept for custom states, scoped to `new_turn`), because the old
+  window-wide gate kept passing stale facts.
 
 **Decision.** Notice defaults to one model call at a time
 (`ANI_NOTICE_MAX_WORKERS=1`) and yields to the reply between lanes (`before_lane`

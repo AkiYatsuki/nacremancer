@@ -155,7 +155,9 @@ def build_notice_context(
 
     Reading the live scene and relationship (rather than a snapshot taken at
     enqueue time) makes each notice see the previous notice's writes, which is
-    what "what changed this turn" is supposed to compare against.
+    what "what changed this turn" is supposed to compare against. The turn
+    boundary itself comes only from the frozen job: ``new_turn`` is this turn's
+    extraction target and ``history`` is context only.
     """
     scene = session.scene()
     previous: dict[str, str] = {"scene": scene.description}
@@ -170,9 +172,12 @@ def build_notice_context(
             logger.debug("relationship context unavailable for notice", exc_info=True)
     return Context.from_turns(
         job.history,
+        new_turn=job.new_turn,
         scene=scene.description,
-        with_whom=scene.who,
+        with_whom=job.with_whom if job.with_whom is not None else scene.who,
         previous=previous,
+        session_id=job.session_id or session.session_id,
+        turn_id=job.turn_id,
     )
 
 
@@ -387,9 +392,10 @@ class Companion:
     def turn(self, user_input: str) -> None:
         """Build the prompt for one turn, speak the reply, and persist it."""
         now = datetime.now()
+        turn_id = self.session.turns + 1
         logger.debug(
             "turn %d | time=%s user=%r",
-            self.session.turns + 1,
+            turn_id,
             now.strftime("%H:%M"),
             user_input,
         )
@@ -397,6 +403,9 @@ class Companion:
         self.foreground.interaction_started()
         try:
             self.session.trim()
+            # Snapshot prior turns before appending this one: they are context
+            # for the notice stage only, never a new extraction target.
+            history = self.session.context(rounds=max(self.notice_rounds - 1, 0))
             self.session.add_user(user_input)
 
             # First real input is the meaningful direct interaction (§8.1).
@@ -432,7 +441,17 @@ class Companion:
             logger.debug("reply | %s", reply)
 
             # Queue this turn for the background notice worker (non-blocking).
-            self.worker.submit(self.session.context(rounds=self.notice_rounds))
+            # ``new_turn`` is the exact user message + reply added this turn.
+            new_turn: list[dict[str, str]] = [{"role": "user", "content": user_input}]
+            if reply.strip():
+                new_turn.append({"role": "assistant", "content": reply})
+            self.worker.submit(
+                new_turn,
+                history=history,
+                session_id=self.session.session_id,
+                turn_id=turn_id,
+                with_whom=self.session.scene().who,
+            )
         finally:
             self.foreground.interaction_finished()
 

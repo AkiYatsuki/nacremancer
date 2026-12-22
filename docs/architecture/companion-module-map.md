@@ -164,7 +164,11 @@ def guard_sentence(sentence: str) -> GuardedSentence: ...
 ```python
 @dataclass(frozen=True)
 class NoticeJob:
-    history: tuple[dict, ...]
+    new_turn: tuple[dict, ...] = ()     # 本轮 user + reply（提取目标）
+    history: tuple[dict, ...] = ()      # 之前的对话（仅上下文）
+    session_id: str | None = None
+    turn_id: int | None = None
+    with_whom: str | None = None
 
 class NoticeWorker:
     def __init__(self, run, *, max_workers=NOTICE_MAX_WORKERS): ...
@@ -173,7 +177,8 @@ class NoticeWorker:
     def generation_started(self) -> None: ...   # chat_idle.clear()
     def generation_finished(self) -> None: ...  # chat_idle.set()
     def start(self) -> None: ...
-    def submit(self, turns) -> None: ...        # 主线程冻结 tuple(dict(t) ...)
+    def submit(self, new_turn, *, history=(), session_id=None, turn_id=None,
+               with_whom=None) -> None: ...    # 主线程冻结所有 turn dict
     def stop(self) -> None: ...                 # draining → put(None) → join
 ```
 

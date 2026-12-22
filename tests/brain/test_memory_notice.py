@@ -39,8 +39,8 @@ class _FakeChat:
 class ParseProposalTest(unittest.TestCase):
     def test_valid_object_is_normalized(self):
         proposal = parse_memory_proposal(
-            '{"content": " User likes jazz. ", "topic": " music ", '
-            '"keywords": ["jazz", " jazz ", ""]}'
+            '{"decision": "new", "content": " User likes jazz. ", '
+            '"topic": " music ", "keywords": ["jazz", " jazz ", ""]}'
         )
         self.assertEqual(
             proposal,
@@ -62,9 +62,22 @@ class ParseProposalTest(unittest.TestCase):
 
     def test_string_keywords_are_split(self):
         proposal = parse_memory_proposal(
-            '{"content": "A note", "keywords": "jazz music"}'
+            '{"decision": "new", "content": "A note", "keywords": "jazz music"}'
         )
         self.assertEqual(proposal["keywords"], ("jazz", "music"))
+
+    def test_missing_decision_is_rejected(self):
+        self.assertIsNone(parse_memory_proposal('{"content": "A note"}'))
+
+    def test_unknown_decision_is_rejected(self):
+        self.assertIsNone(
+            parse_memory_proposal('{"decision": "maybe", "content": "A note"}')
+        )
+
+    def test_abstain_returns_none(self):
+        self.assertIsNone(
+            parse_memory_proposal('{"decision": "abstain", "content": "A note"}')
+        )
 
     def test_known_without_content_abstains(self):
         # The user only repeats something already stored: no write.
@@ -72,7 +85,7 @@ class ParseProposalTest(unittest.TestCase):
             parse_memory_proposal('{"decision": "known", "content": null}')
         )
 
-    def test_known_with_content_is_a_correction(self):
+    def test_known_with_content_is_normalized(self):
         proposal = parse_memory_proposal(
             '{"decision": "known", "content": "User lives in Munich."}'
         )
@@ -91,6 +104,20 @@ class BuildPromptTest(unittest.TestCase):
         self.assertIn("Scene: Ani talking with the user", prompt)
         self.assertIn("User: I play jazz\nAni: Nice", prompt)
 
+    def test_contains_entity_attribution_rule(self):
+        prompt = build_memory_prompt(
+            Context(
+                scene="Ani talking with the user",
+                dialogue={"User": "She's allergic to peanuts"},
+            )
+        )
+        self.assertIn("Self-contained Facts and Entity Attribution", prompt)
+        self.assertIn(
+            "resolve them using HISTORY if there is a clear antecedent", prompt
+        )
+        self.assertIn("Do not assume that the subject is User merely because", prompt)
+        self.assertIn("If the referent is ambiguous, do not guess or assign", prompt)
+
 
 class MemoryStateUpdateTest(unittest.TestCase):
     def setUp(self) -> None:
@@ -103,7 +130,7 @@ class MemoryStateUpdateTest(unittest.TestCase):
 
     def test_update_writes_one_entry(self):
         fake = _FakeChat(
-            '{"content": "User plays jazz on weekends.", '
+            '{"decision": "new", "content": "User plays jazz on weekends.", '
             '"topic": "music", "keywords": ["jazz", "weekend"]}'
         )
         state = MemoryState(self.memory, chat_fn=fake)
@@ -124,11 +151,21 @@ class MemoryStateUpdateTest(unittest.TestCase):
         self.assertEqual(fake.calls[0]["format"], "json")
 
     def test_abstaining_model_writes_nothing(self):
-        state = MemoryState(self.memory, chat_fn=_FakeChat('{"content": null}'))
+        state = MemoryState(
+            self.memory, chat_fn=_FakeChat('{"decision": "abstain", "content": null}')
+        )
 
         state.update(Context(scene="scene", dialogue={"User": "hi"}))
 
         self.assertEqual(self.memory.recall("hi"), [])
+
+    def test_abstain_with_content_still_writes_nothing(self):
+        fake = _FakeChat('{"decision": "abstain", "content": "User likes tea."}')
+        state = MemoryState(self.memory, chat_fn=fake)
+
+        state.update(Context(scene="scene", dialogue={"User": "I like tea"}))
+
+        self.assertEqual(self.memory.recall("tea"), [])
 
     def test_model_failure_is_swallowed(self):
         def boom(**kwargs):
@@ -170,8 +207,10 @@ class RecallDedupTest(unittest.TestCase):
             len(self.memory.recall("", with_whom="subj_user", limit=10)), 1
         )
 
-    def test_known_correction_is_written(self):
-        fake = _FakeChat('{"decision": "known", "content": "User lives in Munich."}')
+    def test_contradict_writes_new_fact(self):
+        fake = _FakeChat(
+            '{"decision": "contradict", "content": "User lives in Munich."}'
+        )
         state = MemoryState(self.memory, chat_fn=fake)
 
         state.update(
@@ -202,6 +241,57 @@ class RecallDedupTest(unittest.TestCase):
         self.assertEqual(
             len(self.memory.recall("", with_whom="subj_user", limit=10)), 1
         )
+
+    def test_new_with_identical_content_is_skipped(self):
+        fake = _FakeChat('{"decision": "new", "content": "User\'s name is Yuki."}')
+        state = MemoryState(self.memory, chat_fn=fake)
+
+        state.update(
+            Context(
+                scene="scene",
+                dialogue={"User": "my name is Yuki"},
+                with_whom="subj_user",
+            )
+        )
+
+        self.assertEqual(
+            len(self.memory.recall("", with_whom="subj_user", limit=10)), 1
+        )
+
+    def test_contradict_does_not_overwrite_old_memory(self):
+        self.memory.remember("User's favorite color is blue.", with_whom="subj_user")
+        fake = _FakeChat(
+            '{"decision": "contradict", "content": "User\'s favorite color is red."}'
+        )
+        state = MemoryState(self.memory, chat_fn=fake)
+
+        state.update(
+            Context(
+                scene="scene",
+                dialogue={"User": "my favorite color is red actually"},
+                with_whom="subj_user",
+            )
+        )
+
+        contents = [
+            e.content for e in self.memory.recall("", with_whom="subj_user", limit=10)
+        ]
+        self.assertIn("User's favorite color is blue.", contents)
+        self.assertIn("User's favorite color is red.", contents)
+
+    def test_unknown_decision_writes_nothing(self):
+        fake = _FakeChat('{"decision": "unknown", "content": "User likes tea."}')
+        state = MemoryState(self.memory, chat_fn=fake)
+
+        state.update(
+            Context(
+                scene="scene",
+                dialogue={"User": "I like tea"},
+                with_whom="subj_user",
+            )
+        )
+
+        self.assertEqual(self.memory.recall("tea"), [])
 
     def test_without_recall_a_repeat_is_appended(self):
         fake = _FakeChat('{"decision": "new", "content": "User is named Yuki."}')

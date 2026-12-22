@@ -40,11 +40,29 @@ class _FakeSpeaker:
 class _FakeWorker:
     def __init__(self, events: list[str] | None = None) -> None:
         self.submitted: list[list[dict]] = []
+        self.jobs: list[dict] = []
         self.stopped = False
         self._events = events
 
-    def submit(self, turns) -> None:
-        self.submitted.append([dict(t) for t in turns])
+    def submit(
+        self,
+        new_turn,
+        *,
+        history=(),
+        session_id=None,
+        turn_id=None,
+        with_whom=None,
+    ) -> None:
+        self.submitted.append([dict(t) for t in new_turn])
+        self.jobs.append(
+            {
+                "new_turn": [dict(t) for t in new_turn],
+                "history": [dict(t) for t in history],
+                "session_id": session_id,
+                "turn_id": turn_id,
+                "with_whom": with_whom,
+            }
+        )
         if self._events is not None:
             self._events.append("worker.submit")
 
@@ -112,6 +130,56 @@ class CompanionTest(unittest.TestCase):
         # Prompt handed to the speaker includes the current user turn.
         prompt, _ = speaker.calls[-1]
         self.assertIn("again", prompt[-1]["content"])
+        # With notice_rounds=1 there is no prior history; the job still carries
+        # the current turn exactly.
+        self.assertEqual(worker.jobs[-1]["history"], [])
+        self.assertEqual(worker.jobs[-1]["new_turn"], worker.submitted[-1])
+
+    def test_turn_splits_current_turn_from_history(self):
+        session = Session("seed", scene_description="a room", who="subj_user")
+        speaker = _FakeSpeaker(["opening", "r1", "r2"])
+        worker = _FakeWorker()
+        companion = Companion(
+            session=session,
+            memory=None,
+            relationship=None,
+            speaker=speaker,
+            worker=worker,
+            notice_rounds=2,
+        )
+
+        companion.opening()
+        companion.turn("u1")
+        companion.turn("u2")
+
+        first, second = worker.jobs
+        self.assertEqual(
+            first["history"], [{"role": "assistant", "content": "opening"}]
+        )
+        self.assertEqual(
+            first["new_turn"],
+            [
+                {"role": "user", "content": "u1"},
+                {"role": "assistant", "content": "r1"},
+            ],
+        )
+        self.assertEqual(
+            second["history"],
+            [
+                {"role": "user", "content": "u1"},
+                {"role": "assistant", "content": "r1"},
+            ],
+        )
+        self.assertEqual(
+            second["new_turn"],
+            [
+                {"role": "user", "content": "u2"},
+                {"role": "assistant", "content": "r2"},
+            ],
+        )
+        self.assertEqual(second["session_id"], session.session_id)
+        self.assertEqual(second["turn_id"], 2)
+        self.assertEqual(second["with_whom"], "subj_user")
 
     def test_close_tears_down_speaker_before_worker_drain(self):
         events: list[str] = []
@@ -211,7 +279,7 @@ class CompanionTest(unittest.TestCase):
                     notice_fn=fake_notice,
                 )
                 runner(
-                    NoticeJob(history=({"role": "user", "content": "hi"},)),
+                    NoticeJob(new_turn=({"role": "user", "content": "hi"},)),
                     lambda: None,
                 )
                 self.assertEqual(seen, [(None, None)])

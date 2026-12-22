@@ -20,6 +20,7 @@ the data flows ``session -> memory``.
 """
 
 import threading
+import uuid
 from datetime import datetime
 
 from session.history import append_user, maybe_trim_history
@@ -48,10 +49,12 @@ class Session:
         clock=datetime.now,
         max_messages: int = MAX_HISTORY_MESSAGES,
         high_water: int = HIGH_WATER_MESSAGES,
+        session_id: str | None = None,
     ) -> None:
         # The companion cycle runs notice in a background worker that writes the
         # scene while the main thread appends turns; guard the shared state.
         self._lock = threading.RLock()
+        self.session_id = session_id or uuid.uuid4().hex
         self.messages: list[dict] = []
         self._transcript: list[dict] = []
         if seed:
@@ -107,6 +110,8 @@ class Session:
         the LLM prompt. The prompt is ``messages`` (the growing, cache-safe
         window). Reads from the full transcript so it is not bounded by trim.
         """
+        if rounds <= 0:
+            return []
         with self._lock:
             tail = self._transcript[1:]
         return tail[-(rounds * 2) :]
