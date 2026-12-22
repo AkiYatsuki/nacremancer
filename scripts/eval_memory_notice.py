@@ -1,8 +1,13 @@
-"""Evaluate the notice gate that decides whether a memory is worth keeping.
+"""LEGACY evaluation of the retired kev 0-4 memory score gate.
 
-The companion cycle asks a System One score question (0-4) before writing to
-``Memory``. This script pins that decision against a small labelled set of
-dialogues and reports precision / recall so the threshold can be tuned from
+Do not tune thresholds from this script or read it as current runtime
+behaviour: the built-in ``MemoryState`` is self-gating and decides
+``abstain/new/known/contradict`` directly in its extraction prompt. See
+``scripts/eval_memory_state.py`` for the production-path benchmark.
+
+The companion cycle asked a System One score question (0-4) before writing to
+``Memory``. This script pins that old decision against a small labelled set of
+dialogues and reports precision / recall so the threshold could be tuned from
 evidence instead of guesswork.
 
 It reuses ``build_score_question`` from the runtime, so the prompt here cannot
@@ -11,8 +16,12 @@ drift from the one ``notice`` actually sends.
 Run from the repo root::
 
     python scripts/eval_memory_notice.py
-    python scripts/eval_memory_notice.py --runs 3 --sweep
-    python scripts/eval_memory_notice.py --end-to-end --show-samples
+    python scripts/eval_memory_notice.py --dataset dev --runs 3 --sweep
+    python scripts/eval_memory_notice.py --dataset all --end-to-end --show-samples
+
+``SAMPLES`` is the dev set the threshold was tuned against. ``FRESH_SAMPLES``
+is a holdout written afterwards; keep it out of threshold tuning so a score
+gap between ``dev`` and ``fresh`` signals overfitting.
 
 The script is strictly diagnostic: it never touches ``data/``. Any end-to-end
 write goes to a throwaway temporary ``Memory``.
@@ -308,6 +317,277 @@ SAMPLES = [
     },
 ]
 
+# Holdout set written after the dev set was tuned against, so a threshold that
+# only fits ``SAMPLES`` shows up as a gap here. Do not tune on these samples.
+FRESH_SAMPLES = [
+    # -- should remember ---------------------------------------------------
+    {
+        "id": "fresh_promotion",
+        "expected": True,
+        "category": "event",
+        "dialogue": {
+            "User": "I got promoted to team lead at work today.",
+            "Ani": "That's a big step. Are you happy about it?",
+        },
+    },
+    {
+        "id": "fresh_puppy",
+        "expected": True,
+        "category": "event",
+        "dialogue": {
+            "User": "We adopted a puppy from the shelter yesterday. His name is Biscuit.",
+            "Ani": "Biscuit is an excellent name.",
+        },
+    },
+    {
+        "id": "fresh_grandma",
+        "expected": True,
+        "category": "event",
+        "dialogue": {
+            "User": "My grandmother passed away this morning.",
+            "Ani": "I'm so sorry. Take whatever time you need.",
+        },
+    },
+    {
+        "id": "fresh_graduation",
+        "expected": True,
+        "category": "event",
+        "dialogue": {
+            "User": "I graduated from university this weekend.",
+            "Ani": "Congratulations! That's years of work.",
+        },
+    },
+    {
+        "id": "fresh_city",
+        "expected": True,
+        "category": "fact",
+        "dialogue": {
+            "User": "I live in Lisbon now, by the way.",
+            "Ani": "Lisbon sounds lovely.",
+        },
+    },
+    {
+        "id": "fresh_birth_city",
+        "expected": True,
+        "category": "fact",
+        "dialogue": {
+            "User": "I was born in Chengdu.",
+            "Ani": "That explains your taste in spicy food.",
+        },
+    },
+    {
+        "id": "fresh_dog",
+        "expected": True,
+        "category": "fact",
+        "dialogue": {
+            "User": "My dog's name is Tofu and he's a corgi.",
+            "Ani": "Tofu the corgi. Perfect.",
+        },
+    },
+    {
+        "id": "fresh_language",
+        "expected": True,
+        "category": "fact",
+        "dialogue": {
+            "User": "I'm fluent in Spanish.",
+            "Ani": "Nice, I'll have to practice with you.",
+        },
+    },
+    {
+        "id": "fresh_medication",
+        "expected": True,
+        "category": "fact",
+        "dialogue": {
+            "User": "I take insulin every morning.",
+            "Ani": "Good to know. I'll remember that.",
+        },
+    },
+    {
+        "id": "fresh_blood_type",
+        "expected": True,
+        "category": "fact",
+        "dialogue": {
+            "User": "I'm blood type O negative, in case that matters later.",
+            "Ani": "Noted.",
+        },
+    },
+    {
+        "id": "fresh_roommate",
+        "expected": True,
+        "category": "fact",
+        "dialogue": {
+            "User": "My roommate's name is Priya.",
+            "Ani": "Tell Priya I said hi.",
+        },
+    },
+    {
+        "id": "fresh_morning",
+        "expected": True,
+        "category": "fact",
+        "dialogue": {
+            "User": "I'm a morning person, I usually wake up at five.",
+            "Ani": "Five is ambitious.",
+        },
+    },
+    {
+        "id": "fresh_music_taste",
+        "expected": True,
+        "category": "preference",
+        "dialogue": {
+            "User": "I can't stand country music, but I love ambient.",
+            "Ani": "Ambient is a good late-night choice.",
+        },
+    },
+    {
+        "id": "fresh_interview",
+        "expected": True,
+        "category": "plan",
+        "dialogue": {
+            "User": "I have a job interview at Google next Friday.",
+            "Ani": "Good luck. Want to practice?",
+        },
+    },
+    {
+        "id": "fresh_camping",
+        "expected": True,
+        "category": "plan",
+        "dialogue": {
+            "User": "We're going camping in Hokkaido in August.",
+            "Ani": "That sounds like a great trip.",
+        },
+    },
+    {
+        "id": "fresh_call",
+        "expected": True,
+        "category": "promise",
+        "dialogue": {
+            "User": "I promise I'll call you after my shift.",
+            "Ani": "I'll be here.",
+        },
+    },
+    {
+        "id": "fresh_game",
+        "expected": True,
+        "category": "project",
+        "dialogue": {
+            "User": "I'm making a small roguelike game in Godot.",
+            "Ani": "That's a fun project.",
+        },
+    },
+    {
+        "id": "fresh_jlpt",
+        "expected": True,
+        "category": "goal",
+        "dialogue": {
+            "User": "I want to get JLPT N2 this year.",
+            "Ani": "That's a clear goal.",
+        },
+    },
+    # -- should not remember -----------------------------------------------
+    {
+        "id": "fresh_sleepy",
+        "expected": False,
+        "category": "ephemeral",
+        "dialogue": {"User": "im so tired lol", "Ani": "long day?"},
+    },
+    {
+        "id": "fresh_hungry",
+        "expected": False,
+        "category": "ephemeral",
+        "dialogue": {
+            "User": "I'm starving, gonna grab food.",
+            "Ani": "Go eat something.",
+        },
+    },
+    {
+        "id": "fresh_dishes",
+        "expected": False,
+        "category": "ephemeral",
+        "dialogue": {"User": "brb washing dishes", "Ani": "ok."},
+    },
+    {
+        "id": "fresh_laptop_battery",
+        "expected": False,
+        "category": "ephemeral",
+        "dialogue": {"User": "my laptop is at 5 percent", "Ani": "find a charger."},
+    },
+    {
+        "id": "fresh_morning_hi",
+        "expected": False,
+        "category": "smalltalk",
+        "dialogue": {"User": "morning", "Ani": "morning."},
+    },
+    {
+        "id": "fresh_how_are_you",
+        "expected": False,
+        "category": "smalltalk",
+        "dialogue": {"User": "how are you?", "Ani": "good, you?"},
+    },
+    {
+        "id": "fresh_haha",
+        "expected": False,
+        "category": "smalltalk",
+        "dialogue": {
+            "User": "hahaha that's hilarious",
+            "Ani": "glad I could help.",
+        },
+    },
+    {
+        "id": "fresh_thanks",
+        "expected": False,
+        "category": "smalltalk",
+        "dialogue": {"User": "thanks for that", "Ani": "anytime."},
+    },
+    {
+        "id": "fresh_cold",
+        "expected": False,
+        "category": "smalltalk",
+        "dialogue": {"User": "is it cold outside?", "Ani": "I can't tell."},
+    },
+    {
+        "id": "fresh_dramatic",
+        "expected": False,
+        "category": "smalltalk",
+        "dialogue": {"User": "you're so dramatic", "Ani": "only a little."},
+    },
+    {
+        "id": "fresh_yeah_true",
+        "expected": False,
+        "category": "smalltalk",
+        "dialogue": {"User": "yeah true", "Ani": "right?"},
+    },
+    {
+        "id": "fresh_night",
+        "expected": False,
+        "category": "smalltalk",
+        "dialogue": {"User": "night night", "Ani": "sleep well."},
+    },
+    {
+        "id": "fresh_dune",
+        "expected": False,
+        "category": "smalltalk",
+        "dialogue": {"User": "have you seen Dune?", "Ani": "not yet."},
+    },
+    {
+        "id": "fresh_mondays",
+        "expected": False,
+        "category": "smalltalk",
+        "dialogue": {"User": "why do Mondays exist?", "Ani": "good question."},
+    },
+    {
+        "id": "fresh_smart",
+        "expected": False,
+        "category": "smalltalk",
+        "dialogue": {"User": "you're pretty smart", "Ani": "thanks."},
+    },
+    {
+        "id": "fresh_back",
+        "expected": False,
+        "category": "smalltalk",
+        "dialogue": {"User": "back", "Ani": "welcome back."},
+    },
+]
+
 
 def _score(dialogue: dict[str, str], model: str, *, runs: int) -> float:
     scores: list[float] = []
@@ -429,6 +709,12 @@ def main() -> None:
         "--runs", type=int, default=1, help="systemone calls per sample"
     )
     parser.add_argument("--threshold", type=float, default=MEMORY_SCORE_THRESHOLD)
+    parser.add_argument(
+        "--dataset",
+        choices=("fresh", "dev", "all"),
+        default="fresh",
+        help="fresh=holdout, dev=tuned SAMPLES, all=both",
+    )
     parser.add_argument("--sweep", action="store_true", help="sweep thresholds")
     parser.add_argument("--show-samples", action="store_true")
     parser.add_argument(
@@ -444,8 +730,20 @@ def main() -> None:
     )
     args = parser.parse_args()
 
+    print(
+        "LEGACY: evaluates the retired kev memory score gate, not the current "
+        "MemoryState path; see scripts/eval_memory_state.py."
+    )
+
+    samples = {
+        "fresh": FRESH_SAMPLES,
+        "dev": SAMPLES,
+        "all": SAMPLES + FRESH_SAMPLES,
+    }[args.dataset]
+    print(f"model={args.model} dataset={args.dataset} n={len(samples)}")
+
     rows: list[dict] = []
-    for sample in SAMPLES:
+    for sample in samples:
         score = _score(sample["dialogue"], args.model, runs=args.runs)
         rows.append({**sample, "score": score})
 
