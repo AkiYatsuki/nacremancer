@@ -1,7 +1,7 @@
 """Reproduce the prompt_eval / KV-prefix-cache measurement for ticket #12.
 
 Runs a short multi-turn conversation through the real chat model, building the
-prompt with ``brain.memory.context.inject_recall`` each turn and appending the
+prompt with ``runtime.recall_context.inject_recall`` each turn and appending the
 model's exact reply back into the persisted history (as ``chat.py`` does).
 
 Two layouts are compared so the reader can see what "prefix reused" looks like:
@@ -32,13 +32,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from brain..context import inject_recall  # noqa: E402
-from brain..models import (  # noqa: E402
-    MemoryRecord,
-    MemoryResult,
-    MemorySource,
-)
+from brain.memory import Node  # noqa: E402
 from config.models import LLM  # noqa: E402
+from runtime.recall_context import inject_recall  # noqa: E402
 from session.history import append_user  # noqa: E402
 
 PERSONA = "You are Ani, a 22-year-old goth woman. " + (
@@ -54,24 +50,15 @@ USER_TURNS = [
 ]
 
 
-def _fake_recall(turn: int) -> list[MemoryResult]:
-    record = MemoryRecord(
-        id=f"mem-{turn}",
-        kind="episode",
-        content=f"The forge was named Rocinante in turn {turn}.",
-        subject=None,
-        confidence="explicit",
-        status="active",
-        recorded_at="2026-01-01T00:00:00+00:00",
-        valid_from=None,
-        valid_until=None,
-        importance=3,
-    )
+def _fake_recall(turn: int) -> list[Node]:
+    timestamp = "2026-01-01T00:00:00+00:00"
     return [
-        MemoryResult(
-            memory=record,
-            sources=(MemorySource(message_id=f"msg-{turn}", role_at_source="user"),),
-            score=1.0,
+        Node(
+            id=f"mem-{turn}",
+            type="fact",
+            content=f"The forge was named Rocinante in turn {turn}.",
+            created_at=timestamp,
+            happened_at=timestamp,
         )
     ]
 

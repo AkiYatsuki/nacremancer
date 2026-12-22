@@ -22,6 +22,20 @@ _STOPWORDS = frozenset(
     "were what when where which who why you your".split()
 )
 
+# Chat filler and light verbs match almost any casual memory. Dropping them
+# keeps a single coincidence ("some") from dragging in an unrelated episode,
+# and lets a meta question ("what were we talking about last time") fall back
+# to the person's recent memories instead of keyword-matching noise.
+_FILLER_WORDS = frozenset(
+    "about actually already also any anything around back been being bit bout "
+    "conversation could did discussed do does doing dunno earlier feel get gets "
+    "getting go going gonna got gotta guess happened just kinda know last lately "
+    "like little lot maybe much need now okay ok pretty really recall recently "
+    "remember remembered remembering right say said something some still stuff "
+    "sure take talk talked talking tell than thank thanks that thats then thing "
+    "things think time today want wanna way well yeah yes yesterday".split()
+)
+
 _MIN_TERM_CHARS = 3
 
 DEFAULT_TYPES: tuple[str, ...] = ("fact", "association")
@@ -31,7 +45,7 @@ def _content_terms(query: str) -> list[str]:
     terms: list[str] = []
     for word in _WORD.findall(query or ""):
         lower = word.lower()
-        if lower in _STOPWORDS:
+        if lower in _STOPWORDS or lower in _FILLER_WORDS:
             continue
         if _CJK.search(word):
             if len(word) < 2:

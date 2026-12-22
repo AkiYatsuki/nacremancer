@@ -193,8 +193,8 @@ def sanitize(text: str) -> str:
 
 # -- injected context blocks ------------------------------------------------
 #
-# Prompt sections built by ``brain.memory.context`` ride *inside* the assistant
-# turn, so a small model that continues its own turn can parrot the whole block
+# Prompt sections built by ``runtime.recall_context`` (and session state) ride
+# *inside* the assistant turn, so a small model that continues its own turn can
 # back as speech. This is an output firewall: blocks are removed whole (tags
 # and content) so nothing reaches sentence splitting, emotion analysis, TTS,
 # history, or the archive.

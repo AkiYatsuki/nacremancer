@@ -30,7 +30,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from ollama import SystemOneScoreAnswer, systemone  # noqa: E402
 
-from brain. import Memory  # noqa: E402
+from brain.memory import Memory  # noqa: E402
 from brain.system_one.notice import (  # noqa: E402
     MEMORY_SCORE_THRESHOLD,
     MemoryState,

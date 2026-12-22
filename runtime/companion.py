@@ -20,10 +20,7 @@ from datetime import datetime
 import ollama
 from fishaudio import FishAudio
 
-from brain. import Memory
-from brain..context import inject_recall
-from brain..dreaming import ExperienceQueue
-from brain..dreaming.scheduler import DreamingScheduler, ForegroundActivity
+from brain.memory import Memory
 from brain.system_one.notice import Context, notice
 from brain.system_one.notice_worker import (
     NOTICE_MAX_WORKERS,
@@ -39,7 +36,8 @@ from relationship.render import (
     relationship_context,
     run_session_boundary,
 )
-from runtime.relationship_delivery import relationship_context_for
+from runtime.foreground import ForegroundActivity
+from runtime.recall_context import inject_recall
 from session import continuity
 from session.opening import build_opening_seed, inject_current_time, load_persona
 from session.session import Session
@@ -178,16 +176,6 @@ def build_notice_context(
     )
 
 
-def _open_experience_queue(memory):
-    if memory is None:
-        return None
-    try:
-        return ExperienceQueue(memory)
-    except Exception:
-        logger.debug("experience queue unavailable", exc_info=True)
-        return None
-
-
 def make_notice_runner(
     *,
     session: Session,
@@ -196,7 +184,6 @@ def make_notice_runner(
     target_id: str = USER_SUBJECT_ID,
     owner_id: str = OWNER_SUBJECT_ID,
     ephemeral: bool = False,
-    experience_queue=None,
     max_workers: int = NOTICE_MAX_WORKERS,
     notice_fn=notice,
 ) -> Callable[[NoticeJob, Callable[[], None]], None]:
@@ -207,9 +194,6 @@ def make_notice_runner(
     """
 
     def run(job: NoticeJob, before_lane: Callable[[], None]) -> None:
-        kwargs = {}
-        if experience_queue is not None and not ephemeral:
-            kwargs["experience_queue"] = experience_queue
         notice_fn(
             build_notice_context(
                 job,
@@ -225,7 +209,6 @@ def make_notice_runner(
             owner_id=owner_id,
             max_workers=max_workers,
             before_lane=before_lane,
-            **kwargs,
         )
         logger.debug("notice | done | scene=%r", session.scene().description)
 
@@ -294,8 +277,6 @@ class Companion:
         notice_rounds: int = NOTICE_ROUNDS,
         ephemeral: bool = False,
         foreground: ForegroundActivity | None = None,
-        scheduler: DreamingScheduler | None = None,
-        experience_queue=None,
     ) -> None:
         self.session = session
         self.memory = memory
@@ -307,9 +288,6 @@ class Companion:
         self.notice_rounds = notice_rounds
         self.ephemeral = ephemeral
         self.foreground = foreground or ForegroundActivity()
-        # Ephemeral sessions must never start background dreaming.
-        self.scheduler = None if ephemeral else scheduler
-        self.experience_queue = experience_queue
 
     @classmethod
     def open(cls, *, ephemeral: bool | None = None) -> "Companion":
@@ -355,7 +333,6 @@ class Companion:
             USER_SUBJECT_ID,
         )
 
-        experience_queue = None if ephemeral else _open_experience_queue(memory)
         foreground = ForegroundActivity()
         worker = NoticeWorker(
             make_notice_runner(
@@ -365,7 +342,6 @@ class Companion:
                 target_id=USER_SUBJECT_ID,
                 owner_id=OWNER_SUBJECT_ID,
                 ephemeral=ephemeral,
-                experience_queue=experience_queue,
                 max_workers=NOTICE_MAX_WORKERS,
             ),
             max_workers=NOTICE_MAX_WORKERS,
@@ -379,22 +355,6 @@ class Companion:
             on_generate_start=worker.generation_started,
             on_generate_end=worker.generation_finished,
         )
-        scheduler = None
-        if not ephemeral and experience_queue is not None:
-            scheduler = DreamingScheduler(
-                memory,
-                queue=experience_queue,
-                foreground=foreground,
-                relationship_context_provider=(
-                    None
-                    if relationship is None
-                    else lambda: relationship_context_for(
-                        relationship,
-                        target_subject_id=USER_SUBJECT_ID,
-                        owner_id=OWNER_SUBJECT_ID,
-                    )
-                ),
-            )
         companion = cls(
             session=session,
             memory=memory,
@@ -403,13 +363,9 @@ class Companion:
             worker=worker,
             ephemeral=ephemeral,
             foreground=foreground,
-            scheduler=scheduler,
-            experience_queue=experience_queue,
         )
         _warmup_chat_model()
         worker.start()
-        if scheduler is not None:
-            scheduler.start()
         return companion
 
     def opening(self) -> None:
@@ -482,17 +438,10 @@ class Companion:
 
     def close(self) -> None:
         """Tear down in order: playback, notice drain, boundary, continuity."""
-        if self.scheduler is not None:
-            self.scheduler.stop()
         self.speaker.close()
         # Drain pending notices first so scene/relationship are current for the
         # session-boundary review below.
         self.worker.stop()
-        if self.experience_queue is not None:
-            try:
-                self.experience_queue.close()
-            except Exception:
-                logger.debug("experience queue close failed", exc_info=True)
         logger.info(
             "session end | turns=%d scene=%r",
             self.session.turns,

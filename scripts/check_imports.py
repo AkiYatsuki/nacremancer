@@ -157,7 +157,11 @@ def _project_files(root: Path) -> list[Path]:
     for package in PACKAGES:
         directory = root / package
         if directory.is_dir():
-            files.extend(sorted(directory.rglob("*.py")))
+            files.extend(
+                path
+                for path in sorted(directory.rglob("*.py"))
+                if "legacy" not in path.relative_to(root).parts
+            )
     for module in ROOT_MODULES:
         path = root / f"{module}.py"
         if path.is_file():

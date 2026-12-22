@@ -4,13 +4,11 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
-from pathlib import Path
 from typing import Any, Protocol
 
 from ollama import SystemOneScoreAnswer, chat, systemone
 
-from brain. import Memory
-from brain..attribution import normalize_attribution
+from brain.memory import Memory
 from brain.relationship_extractor import extract_json
 from config.models import LLM, SYSTEM_ONE_MODEL
 from relationship import Relationship
@@ -258,10 +256,6 @@ def build_memory_prompt(context: Context, *, known: Sequence[str] = ()) -> str:
         "- a plan or promise\n"
         "- an ongoing project\n"
         "- a meaningful event or emotional experience of the user or of Ani\n\n"
-        "Roles are NOT identical: speaker is who said it; experiencer is whose "
-        "thought, feeling, or event it is; actor is who acted; subject is whose "
-        "experience or state the memory describes. Quoted speech or first-person "
-        "words do not decide the experiencer by themselves.\n\n"
         "Ignore greetings, small talk, filler, transient moods, jokes, and facts "
         "that Ani should not keep. Do not invent details.\n\n"
         'Write "content" as one short third-person sentence naming the actual '
@@ -269,8 +263,7 @@ def build_memory_prompt(context: Context, *, known: Sequence[str] = ()) -> str:
         'overwhelmed after learning she is a creation." If nothing qualifies, '
         "content is null.\n\n"
         'Output ONLY JSON with keys: decision ("new" | "known" | "contradict"), '
-        "content, topic, keywords, and optional speaker, experiencer, actor, "
-        'subject (each "ani", "user", or null when unclear).\n\n'
+        "content, topic, keywords.\n\n"
         + known_block
         + f"Scene: {context.scene.strip()}\n"
         + f"Dialogue:\n{dialogue}\n\n"
@@ -320,20 +313,12 @@ def parse_memory_proposal(raw: str | dict[str, Any]) -> dict[str, Any] | None:
         )
     )
 
-    result: dict[str, Any] = {
+    return {
         "content": content.strip(),
         "topic": topic,
         "keywords": cleaned,
         "decision": decision,
     }
-    # Attribution keys are only present when the model supplied them, keeping
-    # the legacy proposal shape unchanged for existing callers.
-    for key in ("speaker", "experiencer", "actor", "subject"):
-        if key in raw:
-            value = normalize_attribution(raw.get(key))
-            if value is not None:
-                result[key] = value
-    return result
 
 
 def _normalize(text: str) -> str:
@@ -433,13 +418,11 @@ class MemoryState:
         model: str = LLM,
         chat_fn: Callable[..., Any] = chat,
         use_recall: bool = True,
-        experience_queue: Any = None,
     ) -> None:
         self._memory = memory
         self._model = model
         self._chat = chat_fn
         self._use_recall = use_recall
-        self._experience_queue = experience_queue
 
     def update(self, context: Context) -> None:
         """Recall what is already known, then write only new/corrected info."""
@@ -464,61 +447,11 @@ class MemoryState:
             proposal["topic"],
             proposal["content"],
         )
-        attribution = {
-            key: proposal[key]
-            for key in ("speaker", "experiencer", "actor", "subject")
-            if proposal.get(key) is not None
-        }
-        experience = None
-        if self._experience_queue is not None and self._shares_store():
-            experience = {
-                "importance": self._experience_importance(context),
-                **attribution,
-            }
-        memory_id = self._memory.remember(
+        self._memory.remember(
             proposal["content"],
             topic=proposal["topic"],
             keywords=proposal["keywords"],
             with_whom=context.with_whom,  # [WARN] 可能有问题, with whom 应该交给session来实现.
-            experience=experience,
-            **attribution,
-        )
-        if self._experience_queue is not None and experience is None:
-            self._capture_experience(context, proposal, memory_id)
-
-    def _experience_importance(self, context: Context) -> float:
-        if context.importance is not None:
-            return float(context.importance)
-        return float(self.threshold)
-
-    def _shares_store(self) -> bool:
-        memory_path = getattr(self._memory, "path", None)
-        queue_path = getattr(self._experience_queue, "path", None)
-        if memory_path is None or queue_path is None:
-            return False
-        try:
-            return Path(memory_path).resolve() == Path(queue_path).resolve()
-        except OSError:
-            return False
-
-    def _capture_experience(
-        self, context: Context, proposal: dict[str, Any], memory_id: str
-    ) -> None:
-        """Queue through a separate store when it is not the memory's DB."""
-        if self._experience_queue is None:
-            return
-        self._experience_queue.enqueue(
-            proposal["content"],
-            importance=self._experience_importance(context),
-            source_id=memory_id,
-            topic=proposal["topic"],
-            keywords=proposal["keywords"],
-            with_whom=context.with_whom,
-            **{
-                key: proposal[key]
-                for key in ("speaker", "experiencer", "actor", "subject")
-                if proposal.get(key) is not None
-            },
         )
 
     def _recall_known(self, context: Context) -> tuple[str, ...]:
@@ -786,7 +719,6 @@ def default_states(
     relationship: Relationship | None = None,
     target_id: str | None = None,
     owner_id: str | None = None,
-    experience_queue: Any = None,
 ) -> list[State]:
     """Compose the built-in states. Adding a state is a one-line append here
     (or pass an explicit ``states`` list to :func:`notice`).
@@ -796,7 +728,7 @@ def default_states(
     """
     states: list[State] = []
     if memory is not None:
-        states.append(MemoryState(memory, experience_queue=experience_queue))
+        states.append(MemoryState(memory))
     if session is not None:
         states.append(SessionState(session))
     if relationship is not None and target_id is not None:
@@ -814,7 +746,6 @@ def notice(
     relationship: Relationship | None = None,
     target_id: str | None = None,
     owner_id: str | None = None,
-    experience_queue: Any = None,
     states: Sequence[State] | None = None,
     gate: Gate | None = None,
     max_workers: int = 1,
@@ -844,7 +775,6 @@ def notice(
             relationship=relationship,
             target_id=target_id,
             owner_id=owner_id,
-            experience_queue=experience_queue,
         )
     gate = gate or SystemOneScoreGate()
 

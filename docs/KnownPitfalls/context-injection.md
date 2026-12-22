@@ -18,7 +18,7 @@ slot — it would put two `user` or two `assistant` turns in a row (HTTP 400),
 and a `system` message after `messages[0]` is rejected. Ending the prompt on an
 `assistant` turn also yields **empty** output (no generation slot).
 
-**What works** (`brain.memory.context.inject_recall`, ticket #12): carry the
+**What works** (`runtime.recall_context.inject_recall`, ticket #12): carry the
 recall + working-state blocks as a clearly delimited `<recalled_context>` /
 `<session_state>` section appended to an existing `assistant` turn, before the
 current `user` message. This keeps memories out of user speech (§7), leaves the
@@ -52,7 +52,7 @@ turn.)
 block into the **latest** assistant turn — the one immediately before the
 current user message — via `_latest_assistant_index`, and **skip injection when
 there is no assistant slot** (e.g. the very first user turn). This is the same
-volatile tail `brain.memory.context.inject_recall` already uses; a change
+volatile tail `runtime.recall_context.inject_recall` already uses; a change
 re-prefills the tail only, and because recall rewrites that message every turn
 the move adds no new re-prefill. Never touch `messages[0]` (the persona seed,
 §1).
