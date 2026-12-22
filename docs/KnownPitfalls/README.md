@@ -13,6 +13,7 @@ Runtime: `ollama 0.40.21`, model `my-rocinante` (llama, 12.2B, Q4_K_M,
 | [`prompt-construction.md`](prompt-construction.md)         | How to assemble `messages[]`         | §1 seed is a `user` message · §2 no two consecutive `user` · §6 `scene` ≠ history · §7 persona vs scene |
 | [`prefix-cache-and-window.md`](prefix-cache-and-window.md) | Growing vs sliding the prompt        | §3 grow, don't slide · §4 `Session.context()` is a dead path · §5 "3 rounds" doc vs code                |
 | [`context-injection.md`](context-injection.md)             | Carrying recall / relationship state | §8 no standalone injected turn · §9 changing blocks ride the latest assistant turn                      |
+| [`memory-extraction.md`](memory-extraction.md)             | Self-contained facts & attribution   | resolve clear pronouns · don't guess ambiguous subjects · speaker ≠ subject                             |
 
 ## Quick reference
 
