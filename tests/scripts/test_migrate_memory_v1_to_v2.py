@@ -5,7 +5,9 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
-from brain.memory import SQLite
+import pytest
+
+from brain.memory import Node, SQLite
 from scripts.migrate_memory_v1_to_v2 import dedupe_entries, migrate
 
 
@@ -110,7 +112,7 @@ def test_missing_legacy_table_imports_nothing(tmp_path: Path):
         store.close()
 
 
-def test_dedupe_collapses_near_duplicates_and_keeps_most_complete(tmp_path: Path):
+def test_dedupe_merges_exact_duplicates_only(tmp_path: Path):
     db = tmp_path / "memory.sqlite3"
     short = "User is rebuilding an AI companion named Grok."
     long = (
@@ -164,12 +166,107 @@ def test_dedupe_collapses_near_duplicates_and_keeps_most_complete(tmp_path: Path
     store = SQLite(db, read_only=True)
     try:
         assert store.get_node("d1") is None
-        assert store.get_node("d2") is None
-        kept = store.get_node("d3")
+        kept = store.get_node("d2")
         assert kept is not None
-        assert set(kept.keywords) == {"companion", "grok", "memory"}
+        assert kept.content == short
+        assert set(kept.keywords) == {"companion", "grok"}
+        # earliest record time, not the later duplicate write time
+        assert kept.happened_at == "2026-12-07T10:00:00+00:00"
+        assert kept.created_at == "2026-12-07T10:00:00+00:00"
+        # containment is not merged
+        assert store.get_node("d3") is not None
         assert store.get_node("d4") is not None
-        assert len(store.recent(limit=10, types=("fact",))) == 2
+        assert len(store.recent(limit=10, types=("fact",))) == 3
+    finally:
+        store.close()
+
+    # re-running is idempotent
+    assert migrate(db, apply=True, backup=False) == 0
+    store = SQLite(db, read_only=True)
+    try:
+        assert len(store.recent(limit=10, types=("fact",))) == 3
+    finally:
+        store.close()
+
+
+def test_dedupe_normalizes_case_and_whitespace_only_not_wording():
+    rows = [
+        {
+            "id": "n1",
+            "content": "User likes jazz.",
+            "topic": "music",
+            "keywords": "jazz",
+            "happened_at": "2026-12-07T10:00:00+00:00",
+            "recorded_at": "2026-12-07T10:00:00+00:00",
+        },
+        {
+            "id": "n2",
+            "content": "  USER   likes\n jazz. ",
+            "topic": "music",
+            "keywords": "coltrane",
+            "happened_at": "2026-12-07T10:01:00+00:00",
+            "recorded_at": "2026-12-07T10:01:00+00:00",
+        },
+        {
+            "id": "n3",
+            "content": "User really likes jazz.",
+            "topic": "music",
+            "keywords": "",
+            "happened_at": "2026-12-07T10:02:00+00:00",
+            "recorded_at": "2026-12-07T10:02:00+00:00",
+        },
+    ]
+
+    kept, merges = dedupe_entries(rows)
+
+    assert {row["id"] for row in kept} == {"n2", "n3"}
+    assert len(merges) == 1
+    assert merges[0][0]["id"] == "n2"
+    assert [row["id"] for row in merges[0][1]] == ["n1"]
+
+
+def test_semantically_similar_facts_are_not_merged(tmp_path: Path):
+    db = tmp_path / "memory.sqlite3"
+    _insert_rows(
+        db,
+        [
+            (
+                "s1",
+                "User is anxious about an exam.",
+                "exam",
+                "exam",
+                "subj_user",
+                "2026-12-07T10:00:00+00:00",
+                "2026-12-07T10:00:00+00:00",
+            ),
+            (
+                "s2",
+                "User is anxious about an upcoming exam.",
+                "exam",
+                "exam",
+                "subj_user",
+                "2026-12-07T10:01:00+00:00",
+                "2026-12-07T10:01:00+00:00",
+            ),
+            (
+                "s3",
+                "User is anxious about an upcoming exam!",
+                "exam",
+                "exam",
+                "subj_user",
+                "2026-12-07T10:02:00+00:00",
+                "2026-12-07T10:02:00+00:00",
+            ),
+        ],
+    )
+
+    assert migrate(db, apply=True, backup=False) == 0
+
+    store = SQLite(db, read_only=True)
+    try:
+        for node_id in ("s1", "s2", "s3"):
+            assert store.get_node(node_id) is not None
+        assert len(store.recent(limit=10, types=("fact",))) == 3
     finally:
         store.close()
 
@@ -209,7 +306,7 @@ def test_no_dedupe_keeps_plain_copy(tmp_path: Path):
         store.close()
 
 
-def test_continuity_rows_are_never_deduplicated():
+def test_continuity_rows_are_skipped():
     rows = [
         {
             "id": "c1",
@@ -237,5 +334,75 @@ def test_continuity_rows_are_never_deduplicated():
     kept, merges = dedupe_entries(rows)
 
     ids = {row["id"] for row in kept}
-    assert ids == {"c1", "c2", "f1"}
+    assert ids == {"f1"}
     assert merges == []
+
+
+def test_migrate_skips_continuity_rows(tmp_path: Path):
+    db = tmp_path / "memory.sqlite3"
+    _insert_rows(
+        db,
+        [
+            (
+                "c1",
+                "In the kitchen.",
+                "session_scene",
+                "",
+                "subj_user",
+                "2026-12-07T10:00:00+00:00",
+                "2026-12-07T10:00:00+00:00",
+            ),
+            (
+                "c2",
+                "We talked about jazz.",
+                "session_summary",
+                "session summary",
+                "subj_user",
+                "2026-12-07T10:01:00+00:00",
+                "2026-12-07T10:01:00+00:00",
+            ),
+            (
+                "f1",
+                "User likes jazz.",
+                "music",
+                "jazz",
+                "subj_user",
+                "2026-12-07T10:02:00+00:00",
+                "2026-12-07T10:02:00+00:00",
+            ),
+        ],
+    )
+
+    assert migrate(db, apply=True, backup=False) == 0
+
+    store = SQLite(db, read_only=True)
+    try:
+        assert store.get_node("c1") is None
+        assert store.get_node("c2") is None
+        assert store.get_node("f1") is not None
+        assert [n.id for n in store.recent(limit=10, types=("fact",))] == ["f1"]
+    finally:
+        store.close()
+
+
+def test_insert_nodes_is_one_transaction(tmp_path: Path):
+    db = tmp_path / "memory.sqlite3"
+    store = SQLite(db)
+    try:
+        good = Node(
+            id="a",
+            type="fact",
+            content="A",
+            created_at="2026-12-07T10:00:00+00:00",
+        )
+        dup = Node(
+            id="a",
+            type="fact",
+            content="B",
+            created_at="2026-12-07T10:01:00+00:00",
+        )
+        with pytest.raises(sqlite3.IntegrityError):
+            store.insert_nodes([good, dup])
+        assert store.get_node("a") is None
+    finally:
+        store.close()

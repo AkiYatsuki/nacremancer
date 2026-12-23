@@ -6,12 +6,15 @@ see. This script copies those rows over as ``fact`` nodes, preserving id,
 content, topic, keywords, with_whom, happened_at, and created_at (from
 ``recorded_at``).
 
-v1 notice was append-only, so the old table often holds near-duplicate
-facts. By default the import collapses those first (same or near-same wording,
-or one content contained in another), keeps the most complete row, and merges
-the keywords. Continuity rows (``session_scene`` / ``session_summary``) are
-never deduplicated against each other or facts. Pass ``--no-dedupe`` for a
-plain 1:1 copy.
+v1 notice was append-only, so the old table can hold duplicate writes. By
+default the import merges only rows whose normalized content is identical
+(lowercased, whitespace collapsed), keeping the most recent row's metadata,
+the union of keywords, and the earliest recorded timestamps. Semantic
+overlaps and containment are kept as separate nodes; relating distinct
+memories is dreaming's job, not migration's. Continuity rows
+(``session_scene`` / ``session_summary``) are transient session handoff
+state, not long-term memories, so they are skipped entirely. Pass
+``--no-dedupe`` for a plain 1:1 copy of facts.
 
 Dry run by default; ``--apply`` backs up the database first::
 
@@ -24,8 +27,6 @@ Safe to re-run: ids that already exist in ``nodes`` are skipped.
 from __future__ import annotations
 
 import argparse
-import re
-import shutil
 import sqlite3
 import sys
 from collections import defaultdict
@@ -39,13 +40,28 @@ from brain.memory import DEFAULT_DB_PATH, Node, SQLite  # noqa: E402
 
 CONTINUITY_TOPICS = ("session_scene", "session_summary")
 
-_WORD = re.compile(r"[a-z0-9\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af]+")
-_DUP_JACCARD = 0.85
+
+def _normalize_content(text: str) -> str:
+    """Lowercase and collapse whitespace for exact-duplicate comparison."""
+    return " ".join((text or "").lower().split())
 
 
 def _backup_path(db: Path) -> Path:
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     return db.with_name(f"{db.name}.v1-bak-{stamp}")
+
+
+def _backup_database(db: Path, target: Path) -> None:
+    """Write a consistent snapshot using SQLite's backup API."""
+    source = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    try:
+        destination = sqlite3.connect(target)
+        try:
+            source.backup(destination)
+        finally:
+            destination.close()
+    finally:
+        source.close()
 
 
 def read_legacy_entries(db: Path) -> list[dict[str, Any]]:
@@ -77,80 +93,60 @@ def existing_node_ids(db: Path) -> set[str]:
         conn.close()
 
 
-def _tokens(text: str) -> list[str]:
-    return _WORD.findall((text or "").lower())
-
-
-def _is_duplicate(a: str, b: str) -> bool:
-    """True for same wording, token-set containment, or near-same wording."""
-    ta, tb = set(_tokens(a)), set(_tokens(b))
-    if not ta or not tb:
-        norm_a = " ".join((a or "").lower().split())
-        norm_b = " ".join((b or "").lower().split())
-        return bool(norm_a) and norm_a == norm_b
-    if ta == tb or ta <= tb or tb <= ta:
-        return True
-    return len(ta & tb) / len(ta | tb) >= _DUP_JACCARD
-
-
 def dedupe_entries(
     rows: list[dict[str, Any]],
 ) -> tuple[list[dict[str, Any]], list[tuple[dict[str, Any], list[dict[str, Any]]]]]:
-    """Collapse near-duplicate fact rows.
+    """Merge only exact duplicate fact rows.
+
+    Two facts are duplicates only when their normalized content is identical
+    (lowercased, whitespace collapsed). Semantic overlap or containment is not
+    merged. Continuity rows are skipped and never returned.
 
     Returns ``(kept_rows, merges)`` where each merge is ``(kept, dropped)``.
-    The kept row is the one with the most tokens (ties: latest happened_at);
-    its keywords become the union of the group's keywords.
+    The kept row is the most recently recorded one (metadata such as topic and
+    with_whom); its keywords become the union of the group's keywords. v1
+    ``happened_at`` is effectively a record time, so the merged node keeps the
+    earliest ``happened_at`` and ``recorded_at`` in the group rather than the
+    latest duplicate write time.
     """
-    parent = list(range(len(rows)))
-
-    def find(index: int) -> int:
-        while parent[index] != index:
-            parent[index] = parent[parent[index]]
-            index = parent[index]
-        return index
-
-    def union(left: int, right: int) -> None:
-        root_left, root_right = find(left), find(right)
-        if root_left != root_right:
-            parent[root_right] = root_left
-
-    for i, row in enumerate(rows):
+    groups: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    order: list[str] = []
+    for row in rows:
         if row.get("topic") in CONTINUITY_TOPICS:
             continue
-        for j in range(i + 1, len(rows)):
-            other = rows[j]
-            if other.get("topic") in CONTINUITY_TOPICS:
-                continue
-            if _is_duplicate(row["content"], other["content"]):
-                union(i, j)
-
-    groups: dict[int, list[dict[str, Any]]] = defaultdict(list)
-    for index, row in enumerate(rows):
-        groups[find(index)].append(row)
+        key = _normalize_content(row["content"])
+        if key not in groups:
+            order.append(key)
+        groups[key].append(row)
 
     kept: list[dict[str, Any]] = []
     merges: list[tuple[dict[str, Any], list[dict[str, Any]]]] = []
-    for group in groups.values():
+    for key in order:
+        group = groups[key]
         if len(group) == 1:
             kept.append(group[0])
             continue
-        best = max(
+        by_time = sorted(
             group,
-            key=lambda row: (
-                len(_tokens(row["content"])),
-                row.get("happened_at") or "",
-            ),
+            key=lambda row: row.get("recorded_at") or row.get("happened_at") or "",
         )
-        merged = dict(best)
+        canonical = by_time[-1]
+        earliest = by_time[0]
+        merged = dict(canonical)
+        merged["happened_at"] = earliest.get("happened_at") or canonical.get(
+            "happened_at"
+        )
+        merged["recorded_at"] = earliest.get("recorded_at") or earliest.get(
+            "happened_at"
+        )
         keywords: list[str] = []
-        for row in sorted(group, key=lambda row: row.get("happened_at") or ""):
+        for row in by_time:
             for keyword in (row.get("keywords") or "").split():
                 if keyword not in keywords:
                     keywords.append(keyword)
         merged["keywords"] = " ".join(keywords)
         kept.append(merged)
-        merges.append((merged, [row for row in group if row["id"] != best["id"]]))
+        merges.append((merged, [row for row in group if row["id"] != canonical["id"]]))
     return kept, merges
 
 
@@ -174,14 +170,21 @@ def migrate(db: Path, *, apply: bool, backup: bool = True, dedupe: bool = True) 
         return 1
 
     rows = read_legacy_entries(db)
-    kept, merges = dedupe_entries(rows) if dedupe else (rows, [])
+    facts = [row for row in rows if row.get("topic") not in CONTINUITY_TOPICS]
+    skipped_continuity = len(rows) - len(facts)
+    kept, merges = dedupe_entries(facts) if dedupe else (facts, [])
     existing = existing_node_ids(db)
     pending = [row for row in kept if row["id"] not in existing]
 
     print(f"database: {db}")
     print(f"legacy memory_entries: {len(rows)}")
+    print(f"  skipped continuity: {skipped_continuity}")
+    print(f"  facts: {len(facts)}")
     if dedupe:
-        print(f"  deduped facts: {len(kept)} ({len(rows) - len(kept)} dropped)")
+        print(
+            f"  after exact-duplicate merge: {len(kept)} "
+            f"({len(facts) - len(kept)} dropped)"
+        )
         for keep_row, dropped in merges:
             print(f"  keep {keep_row['id'][:8]} {keep_row['content'][:80]!r}")
             print(f"    drop {[row['id'][:8] for row in dropped]}")
@@ -192,18 +195,20 @@ def migrate(db: Path, *, apply: bool, backup: bool = True, dedupe: bool = True) 
         print(f"  - {row['id']} topic={row.get('topic')!r} {preview!r}")
 
     if not apply:
-        print("\ndry run; pass --apply to write")
+        print(
+            f"\ndry run; pass --apply to write "
+            f"({len(pending)} facts, {skipped_continuity} continuity skipped)"
+        )
         return 0
 
     if backup:
         target = _backup_path(db)
-        shutil.copy2(db, target)
+        _backup_database(db, target)
         print(f"\nbackup: {target}")
 
     store = SQLite(db)
     try:
-        for row in pending:
-            store.insert_node(_to_node(row))
+        store.insert_nodes(_to_node(row) for row in pending)
     finally:
         store.close()
     print(f"imported {len(pending)} fact nodes")

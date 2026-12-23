@@ -8,6 +8,7 @@ later behind the same store.
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Iterable
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -116,6 +117,34 @@ class SQLite:
                     node.confidence,
                     node.updated_at,
                 ),
+            )
+
+    def insert_nodes(self, nodes: Iterable[Node]) -> None:
+        """Insert several nodes in a single transaction."""
+        rows = [
+            (
+                node.id,
+                node.type,
+                node.content,
+                node.topic,
+                " ".join(node.keywords),
+                node.with_whom,
+                node.happened_at,
+                node.created_at,
+                node.confidence,
+                node.updated_at,
+            )
+            for node in nodes
+        ]
+        with self._conn:
+            self._conn.executemany(
+                """
+                INSERT INTO nodes (
+                    id, type, content, topic, keywords, with_whom,
+                    happened_at, created_at, confidence, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                rows,
             )
 
     def get_node(self, node_id: str) -> Node | None:
