@@ -36,7 +36,7 @@ from ollama import chat as ollama_chat  # noqa: E402
 
 from brain.memory import (  # noqa: E402
     Dreamer,
-    OllamaDreamModel,
+    ChatDreamModel,
     SQLite,
     create_association,
     remember_node,
@@ -693,7 +693,7 @@ def run_case(
 
     with build_case_store(case) as (store, seed_ids, existing_ids):
         existing_before = _snapshot_existing(store, existing_ids)
-        model = OllamaDreamModel(
+        model = ChatDreamModel(
             chat_fn=recording_chat,
             model=model_name,
             temperature=temperature,

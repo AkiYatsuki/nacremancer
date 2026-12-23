@@ -12,12 +12,14 @@ Run from the repo root::
 
     python scripts/dream_init.py --dry-run
     python scripts/dream_init.py --batch 4 --max-steps 8
+    python scripts/dream_init.py --backend siliconflow --limit 8
     python scripts/dream_init.py --limit 8 --model my-rocinante
 """
 
 from __future__ import annotations
 
 import argparse
+import os
 import sqlite3
 import sys
 from pathlib import Path
@@ -26,7 +28,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from brain.memory import (  # noqa: E402
     DEFAULT_DB_PATH,
-    OllamaDreamModel,
+    ChatDreamModel,
     SQLite,
     dream,
 )
@@ -34,9 +36,51 @@ from brain.memory.dreaming import (  # noqa: E402
     DEFAULT_MAX_STEPS,
     DreamModel,
 )
-from config.models import LLM  # noqa: E402
+from config.models import DREAM_BACKEND, DREAM_LLM, LLM  # noqa: E402
+from scripts.eval_dreaming_benchmark import OpenAICompatChat  # noqa: E402
 
+SILICONFLOW_DEFAULT_MODEL = DREAM_LLM
 CONTINUITY_TOPICS = ("session_scene", "session_summary")
+
+
+def _load_env_value(name: str) -> str:
+    path = Path(".env")
+    if path.exists():
+        for line in path.read_text(encoding="utf-8").splitlines():
+            stripped = line.strip()
+            if not stripped or stripped.startswith("#") or "=" not in stripped:
+                continue
+            key, value = stripped.split("=", 1)
+            if key.strip() == name:
+                return value.strip().strip('"').strip("'")
+    value = os.environ.get(name)
+    if not value:
+        raise RuntimeError(f"missing credential in environment or .env: {name}")
+    return value
+
+
+def build_dream_model(
+    backend: str = DREAM_BACKEND,
+    model_name: str | None = None,
+    *,
+    num_ctx: int = 8192,
+) -> DreamModel:
+    """Build the DreamModel for ``backend`` (``ollama`` or ``siliconflow``)."""
+    if backend == "siliconflow":
+        name = model_name or SILICONFLOW_DEFAULT_MODEL
+        chat = OpenAICompatChat(
+            base_url=os.environ.get(
+                "SILICONFLOW_BASE_URL", "https://api.siliconflow.cn/v1"
+            ),
+            api_key=_load_env_value("SILICONFLOW_API_KEY"),
+            model=name,
+        )
+        return ChatDreamModel(
+            chat_fn=chat,
+            model=name,
+            options={"temperature": 0.2, "num_predict": 800},
+        )
+    return ChatDreamModel(model=model_name or LLM, options={"num_ctx": num_ctx})
 
 
 def fact_seed_ids(db: Path, *, limit: int | None = None) -> list[str]:
@@ -61,7 +105,8 @@ def run_dream_init(
     db: Path,
     *,
     model: DreamModel | None = None,
-    model_name: str = LLM,
+    model_name: str | None = None,
+    backend: str = DREAM_BACKEND,
     batch: int = 4,
     max_steps: int = DEFAULT_MAX_STEPS,
     limit: int | None = None,
@@ -79,9 +124,7 @@ def run_dream_init(
 
     store = SQLite(db)
     try:
-        dream_model = model or OllamaDreamModel(
-            model=model_name, options={"num_ctx": num_ctx}
-        )
+        dream_model = model or build_dream_model(backend, model_name, num_ctx=num_ctx)
         reports: list[dict] = []
         for index, batch_ids in enumerate(batches, 1):
             report = dream(store, batch_ids, model=dream_model, max_steps=max_steps)
@@ -104,13 +147,21 @@ def main() -> int:
     parser.add_argument("--batch", type=int, default=4, help="facts per dream run")
     parser.add_argument("--max-steps", type=int, default=DEFAULT_MAX_STEPS)
     parser.add_argument("--limit", type=int, default=None, help="max facts to seed")
-    parser.add_argument("--model", default=LLM)
+    parser.add_argument(
+        "--backend", choices=("ollama", "siliconflow"), default=DREAM_BACKEND
+    )
+    parser.add_argument(
+        "--model",
+        default=None,
+        help="model name (default: LLM for ollama; DeepSeek flash for siliconflow)",
+    )
     parser.add_argument("--num-ctx", type=int, default=8192)
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
     run_dream_init(
         Path(args.db),
         model_name=args.model,
+        backend=args.backend,
         batch=args.batch,
         max_steps=args.max_steps,
         limit=args.limit,

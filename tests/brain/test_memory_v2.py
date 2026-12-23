@@ -12,7 +12,7 @@ from brain.memory import (
     DreamAction,
     DreamContext,
     Dreamer,
-    OllamaDreamModel,
+    ChatDreamModel,
     SQLite,
     attach_sources,
     build_dream_messages,
@@ -289,6 +289,31 @@ class TestDreaming(MemoryV2TestCase):
         self.assertEqual(report["stop_reason"], "recovered")
         self.assertEqual(report["steps"], 2)
 
+    def test_seed_nodes_start_as_discovered(self):
+        fact_id = remember_node(self.store, "User loves jazz.")
+        model = ScriptedModel([{"action": "finish", "reason": "done"}])
+
+        report = Dreamer(self.store, model).dream([fact_id])
+
+        self.assertIn(fact_id, report["discovered_nodes"])
+        self.assertEqual(report["stop_reason"], "done")
+
+    def test_repeated_identical_action_is_rejected(self):
+        fact_id = remember_node(self.store, "User loves jazz.")
+        action = {"action": "search_nodes", "query": "jazz"}
+        model = ScriptedModel(
+            [action, dict(action), {"action": "finish", "reason": "done"}]
+        )
+        dreamer = Dreamer(self.store, model)
+
+        report = dreamer.dream([fact_id])
+
+        self.assertEqual(report["stop_reason"], "no_progress")
+        results = dreamer.last_context.history
+        self.assertEqual(results[0].status, "success")
+        self.assertEqual(results[1].status, "error")
+        self.assertIn("duplicate action", results[1].error or "")
+
 
 class TestDreamMessages(MemoryV2TestCase):
     def test_system_prompt_combines_ani_core_and_dream_mode(self):
@@ -305,6 +330,8 @@ class TestDreamMessages(MemoryV2TestCase):
         self.assertIn("qualifies", prompt)
         self.assertIn("contradicts", prompt)
         self.assertIn("Epistemic lifecycle", prompt)
+        self.assertIn("already inspected evidence", prompt)
+        self.assertIn("Never repeat an identical", prompt)
 
     def test_dream_prompt_uses_dream_mode_file_and_excludes_chat_contract(self):
         core = Path("persona/ani-core.md").read_text(encoding="utf-8").strip()
@@ -363,7 +390,7 @@ class TestDreamMessages(MemoryV2TestCase):
         self.assertEqual(user["status"], "success")
 
 
-class TestOllamaDreamModel(MemoryV2TestCase):
+class TestChatDreamModel(MemoryV2TestCase):
     def test_decide_sends_full_message_context_and_parses_action(self):
         fact_id = remember_node(self.store, "User loves jazz.")
         sent_messages = []
@@ -380,7 +407,7 @@ class TestOllamaDreamModel(MemoryV2TestCase):
                 )
             return FakeResponse('{"action": "finish", "reason": "done"}')
 
-        model = OllamaDreamModel(chat_fn=fake_chat, model="test-model")
+        model = ChatDreamModel(chat_fn=fake_chat, model="test-model")
         context = DreamContext(
             seed_ids=[fact_id],
             messages=build_dream_messages(

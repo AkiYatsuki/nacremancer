@@ -5,8 +5,13 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
-from brain.memory import DreamAction, Memory, SQLite
-from scripts.dream_init import fact_seed_ids, run_dream_init, seed_batches
+from brain.memory import DreamAction, Memory, ChatDreamModel, SQLite
+from scripts.dream_init import (
+    build_dream_model,
+    fact_seed_ids,
+    run_dream_init,
+    seed_batches,
+)
 
 
 class _FinishModel:
@@ -88,3 +93,13 @@ def test_dream_init_runs_one_dream_per_seed_batch(tmp_path: Path):
     assert model.calls == 2
     assert all(report["stop_reason"] == "done" for report in reports)
     assert reports[0]["created_associations"] == []
+
+
+def test_build_dream_model_siliconflow_uses_env_key(tmp_path: Path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("SILICONFLOW_API_KEY", "test-key")
+
+    model = build_dream_model("siliconflow")
+
+    assert isinstance(model, ChatDreamModel)
+    assert model.model == "deepseek-ai/DeepSeek-V4.1-Flash"

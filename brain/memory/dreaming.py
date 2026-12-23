@@ -231,8 +231,8 @@ def parse_dream_action(raw: str) -> DreamAction:
     return DreamAction(action=action.action, arguments=action.arguments, raw=raw)
 
 
-class OllamaDreamModel:
-    """Adapter from Ollama chat completion to DreamAction."""
+class ChatDreamModel:
+    """Adapter from a chat-completion callable to DreamAction."""
 
     def __init__(
         self,
@@ -557,7 +557,8 @@ class Dreamer:
         )
 
     def dream(self, seed_ids: Iterable[str] = ()) -> dict[str, Any]:
-        state = DreamState(seed_ids=list(seed_ids))
+        seed_list = list(seed_ids)
+        state = DreamState(seed_ids=seed_list, discovered_nodes=set(seed_list))
         context = DreamContext(
             seed_ids=list(state.seed_ids),
             messages=build_dream_messages(
@@ -565,6 +566,7 @@ class Dreamer:
             ),
         )
         self.last_context = context
+        seen_actions: set[tuple[str, str]] = set()
         while not self.evaluate_stop(state):
             budget = max(0, self.max_steps - state.step_count)
             try:
@@ -606,7 +608,19 @@ class Dreamer:
                 )
                 break
 
-            result = self.execute_action(action, state)
+            action_key = (
+                action.action,
+                json.dumps(action.arguments, sort_keys=True, ensure_ascii=False),
+            )
+            if action_key in seen_actions:
+                result = _error(
+                    action.action,
+                    "duplicate action: identical arguments were already tried; "
+                    "inspect an unseen node, create a grounded association, or finish",
+                )
+            else:
+                seen_actions.add(action_key)
+                result = self.execute_action(action, state)
             context.append_result(result)
             if result.progress:
                 state.no_progress_count = 0
