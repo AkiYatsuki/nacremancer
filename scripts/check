@@ -24,5 +24,8 @@ fi
 echo "==> internal import check"
 "$PYTHON" scripts/check_imports.py
 
+echo "==> docs link check"
+"$PYTHON" scripts/check_docs.py
+
 echo "==> pytest"
 exec "$PYTHON" -m pytest -q "$@"
