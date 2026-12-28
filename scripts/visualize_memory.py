@@ -176,6 +176,7 @@ _HTML_TEMPLATE = r"""<!doctype html>
   --fact-fill:rgba(154,163,178,.20); --assoc-fill:rgba(235,203,139,.20); --imag-fill:rgba(180,142,173,.18);
   --fact-border:rgba(154,163,178,.4); --assoc-border:rgba(235,203,139,.42); --imag-border:rgba(180,142,173,.42);
   --supports:#a3be8c; --qualifies:#ebcb8b; --contradicts:#bf616a;
+  --edge:rgba(216,222,233,.13); --edge-multi:rgba(216,222,233,.21); --edge-active:rgba(216,222,233,.52);
   --selected-stroke:#eceff4;
   --hint-bg:rgba(235,203,139,.06); --hint-border:rgba(235,203,139,.42);
 }
@@ -190,6 +191,7 @@ body.light{
   --fact-fill:rgba(94,129,172,.14); --assoc-fill:rgba(176,138,62,.16); --imag-fill:rgba(143,111,138,.14);
   --fact-border:rgba(94,129,172,.45); --assoc-border:rgba(176,138,62,.45); --imag-border:rgba(143,111,138,.45);
   --supports:#6f8f5f; --qualifies:#b08a3e; --contradicts:#bf616a;
+  --edge:rgba(46,52,64,.13); --edge-multi:rgba(46,52,64,.22); --edge-active:rgba(46,52,64,.48);
   --selected-stroke:#2e3440;
   --hint-bg:rgba(176,138,62,.08); --hint-border:rgba(176,138,62,.42);
 }
@@ -233,7 +235,7 @@ select.btn{appearance:none;cursor:pointer}
 @keyframes edgeIn{from{opacity:0}}
 .node.just-appeared .node-core{animation:nodePop .38s cubic-bezier(.2,.8,.2,1)}
 .edge.just-appeared{animation:edgeIn .45s ease}
-main{flex:1;min-height:0;display:flex;gap:14px;padding:0 16px 16px}
+main{flex:1;min-height:0;display:flex;gap:14px;padding:0 16px 16px;position:relative}
 .stage{
   position:relative;flex:1;min-width:0;border:1px solid var(--line);border-radius:14px;overflow:hidden;
   background-color:var(--stage-bg);
@@ -263,13 +265,14 @@ svg#graph.dragging{cursor:grabbing}
 .node-icon.fallback{font-size:16px;fill:var(--faint)}
 .node.dim{opacity:.14}
 .node.hidden{display:none}
-.edge{fill:none;stroke-width:1.4;opacity:.55;transition:opacity .12s,stroke-width .12s}
-.edge.kind-supports{stroke:var(--supports)}
-.edge.kind-qualifies{stroke:var(--qualifies);stroke-dasharray:6 4}
-.edge.kind-contradicts{stroke:var(--contradicts);stroke-dasharray:2 4}
-.edge.kind-multi{stroke:var(--selected-stroke);opacity:.88;stroke-width:2.2;stroke-dasharray:none;filter:drop-shadow(0 0 4px rgba(236,239,244,.65))}
-.edge.active{opacity:.95;stroke-width:2.1}
-.edge.dim{opacity:.07}
+.edge{fill:none;stroke:var(--edge);stroke-width:1;opacity:1;transition:opacity .12s,stroke-width .12s,stroke .12s}
+.edge.kind-multi{stroke:var(--edge-multi)}
+.edge.active{stroke-width:1.5}
+.edge.active.kind-supports{stroke:var(--supports)}
+.edge.active.kind-qualifies{stroke:var(--qualifies);stroke-dasharray:6 4}
+.edge.active.kind-contradicts{stroke:var(--contradicts);stroke-dasharray:2 4}
+.edge.active.kind-multi{stroke:var(--edge-active);stroke-width:1.8}
+.edge.dim{opacity:.05}
 .edge.hidden{display:none}
 .stage.no-labels .node-label{display:none}
 .legend{position:absolute;left:14px;bottom:12px;display:flex;gap:14px;flex-wrap:wrap;align-items:center;font-size:11px;color:var(--muted);background:var(--overlay-bg);backdrop-filter:blur(6px);padding:7px 11px;border:1px solid var(--line);border-radius:10px;pointer-events:none}
@@ -279,7 +282,10 @@ svg#graph.dragging{cursor:grabbing}
 .legend .ln.multi{border-color:var(--selected-stroke);box-shadow:0 0 6px rgba(236,239,244,.7)}
 .legend .sep{width:1px;height:12px;background:var(--line)}
 .footer{position:absolute;right:14px;bottom:12px;font-size:10px;color:var(--faint);background:var(--overlay-bg);padding:6px 10px;border-radius:8px;border:1px solid var(--line);max-width:46%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#panel{width:372px;flex:none;border:1px solid var(--line);border-radius:14px;background:var(--panel);overflow:auto;padding:18px}
+#panel{position:absolute;top:16px;right:16px;bottom:16px;width:372px;z-index:20;border:1px solid var(--line);border-radius:14px;background:var(--panel);overflow:auto;padding:18px;box-shadow:0 24px 60px rgba(0,0,0,.45);opacity:0;transform:translateX(28px) scale(.985);transform-origin:right center;pointer-events:none;transition:transform .3s cubic-bezier(.2,.8,.2,1),opacity .22s ease}
+#panel.open{opacity:1;transform:none;pointer-events:auto}
+.panel-close{position:sticky;top:0;float:right;margin:-6px -6px 0 8px;border:1px solid var(--line);background:var(--surface-1);color:var(--muted);border-radius:8px;width:26px;height:26px;line-height:1;font-size:16px;cursor:pointer;font-family:inherit;z-index:2}
+.panel-close:hover{color:var(--text);border-color:var(--line-strong)}
 #panel h2{font-size:16px;margin:2px 0 10px;font-weight:600}
 #panel h3{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin:18px 0 8px}
 #panel p{margin:0 0 10px;color:var(--muted);font-size:13px}
@@ -300,13 +306,20 @@ svg#graph.dragging{cursor:grabbing}
 .kind-supports{color:var(--supports)}
 .kind-qualifies{color:var(--qualifies)}
 .kind-contradicts{color:var(--contradicts)}
+.hover-card{position:absolute;left:0;top:0;z-index:15;width:260px;max-width:calc(100% - 20px);pointer-events:none;opacity:0;transform:translateY(4px) scale(.98);transition:opacity .16s ease,transform .16s ease;background:var(--panel);border:1px solid var(--line-strong);border-radius:12px;padding:12px 14px;box-shadow:0 18px 44px rgba(0,0,0,.42)}
+.hover-card.visible{opacity:1;transform:none}
+.hover-card-arrow{position:absolute;bottom:-6px;width:10px;height:10px;background:var(--panel);border-left:1px solid var(--line-strong);border-top:1px solid var(--line-strong);transform:rotate(225deg);left:var(--arrow-x,50%);margin-left:-5px}
+.hover-card.below .hover-card-arrow{bottom:auto;top:-6px;transform:rotate(45deg)}
+.hover-title{font-size:13px;font-weight:600;margin:0 0 6px;line-height:1.35;word-break:break-word}
+.hover-summary{font-size:12px;line-height:1.5;color:var(--muted);margin:8px 0 0;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden;word-break:break-word}
 .hint{margin-top:14px;padding:10px 12px;border:1px dashed var(--hint-border);border-radius:10px;color:var(--assoc);font-size:12px;line-height:1.5;background:var(--hint-bg)}
 .hint code{color:var(--text);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11px}
 .clear-btn{margin:6px 0 0;border:1px solid var(--line);background:transparent;color:var(--muted);border-radius:8px;padding:5px 10px;font-size:11px;cursor:pointer;font-family:inherit}
 .clear-btn:hover{color:var(--text);border-color:var(--line-strong)}
 @media (max-width:920px){
   main{flex-direction:column}
-  #panel{width:auto;max-height:38vh}
+  #panel{left:12px;right:12px;top:auto;bottom:12px;width:auto;max-height:55vh;transform:translateY(24px)}
+  #panel.open{transform:none}
   header{align-items:flex-start}
 }
 </style>
@@ -359,14 +372,9 @@ svg#graph.dragging{cursor:grabbing}
       <span><i class="dot" style="background:var(--fact)"></i>Fact 事实</span>
       <span><i class="dot" style="background:var(--assoc)"></i>Association 联想</span>
       <span><i class="dot" style="background:var(--imag)"></i>Imagination 想象</span>
-      <span class="sep"></span>
-      <span><i class="ln" style="border-color:var(--supports)"></i>supports</span>
-      <span><i class="ln" style="border-color:var(--qualifies);border-top-style:dashed"></i>qualifies</span>
-      <span><i class="ln" style="border-color:var(--contradicts);border-top-style:dotted"></i>contradicts</span>
-      <span class="sep"></span>
-      <span><i class="ln multi"></i>多重关系</span>
     </div>
     <div class="footer" id="footer"></div>
+    <div class="hover-card" id="hover-card" role="tooltip" aria-hidden="true"></div>
   </section>
   <aside id="panel"></aside>
 </main>
@@ -401,6 +409,7 @@ svg#graph.dragging{cursor:grabbing}
   const edgesLayer = document.getElementById("edges-layer");
   const nodesLayer = document.getElementById("nodes-layer");
   const panel = document.getElementById("panel");
+  const hoverEl = document.getElementById("hover-card");
   const searchInput = document.getElementById("search");
   const searchCount = document.getElementById("search-count");
   const statsEl = document.getElementById("stats");
@@ -418,6 +427,9 @@ svg#graph.dragging{cursor:grabbing}
     types: new Set(["fact", "association", "imagination"]),
     showLabels: true,
     tx: 0, ty: 0, k: 1,
+    targetTx: 0, targetTy: 0, targetK: 1,
+    cameraReady: false,
+    hoverTimer: null,
   };
   let width = 960, height = 640;
   const nodeEls = new Map();
@@ -498,12 +510,12 @@ svg#graph.dragging{cursor:grabbing}
     repulsion: 1.6,        // base repulsion strength at repelRadius
     repelRadius: 48,       // distance where base repulsion equals `repulsion`
     repelPower: 4,         // steepness: >2 means short-range repulsion outruns attraction
-    ideal: 92,             // edge spring rest length
-    spring: 0.016,         // edge attraction stiffness
-    centerPull: 0.0004,    // gentle pull toward canvas center, keeps the graph in view
-    damping: 0.88,         // per-frame velocity retention at 60fps
-    maxForce: 40,          // cap so close pairs never explode
-    maxSpeed: 26,          // cap node velocity (also caps flick speed)
+    ideal: 124,            // edge spring rest length (looser rope spacing)
+    spring: 0.006,         // edge attraction stiffness (soft, non-rigid)
+    centerPull: 0,         // no global pull: disconnected islands must not be drawn together
+    damping: 0.9,          // per-frame velocity retention at 60fps
+    maxForce: 32,          // cap so close pairs never explode
+    maxSpeed: 22,          // cap node velocity (also caps flick speed)
   };
 
   function nodeIsActive(n) {
@@ -556,8 +568,10 @@ svg#graph.dragging{cursor:grabbing}
         n.vx = 0; n.vy = 0;
         continue;
       }
-      n.vx += (cx - n.x) * PHYS.centerPull * dt;
-      n.vy += (cy - n.y) * PHYS.centerPull * dt;
+      if (PHYS.centerPull) {
+        n.vx += (cx - n.x) * PHYS.centerPull * dt;
+        n.vy += (cy - n.y) * PHYS.centerPull * dt;
+      }
       n.vx *= damp; n.vy *= damp;
       const speed = Math.hypot(n.vx, n.vy);
       if (speed > PHYS.maxSpeed) { n.vx = (n.vx / speed) * PHYS.maxSpeed; n.vy = (n.vy / speed) * PHYS.maxSpeed; }
@@ -574,8 +588,6 @@ svg#graph.dragging{cursor:grabbing}
     const g = document.createElementNS(SVG_NS, "g");
     g.setAttribute("class", "node type-" + n.type);
     g.dataset.id = n.id;
-    const title = document.createElementNS(SVG_NS, "title");
-    title.textContent = n.content;
     const core = document.createElementNS(SVG_NS, "g");
     core.setAttribute("class", "node-core");
     const hit = document.createElementNS(SVG_NS, "circle");
@@ -606,7 +618,7 @@ svg#graph.dragging{cursor:grabbing}
     label.setAttribute("class", "node-label");
     label.setAttribute("y", n.type === "fact" ? n.r + 12 : 22);
     label.textContent = shortLabel(n);
-    g.append(title, core, label);
+    g.append(core, label);
     g.addEventListener("pointerdown", function (event) {
       event.stopPropagation();
       const p = toWorld(event);
@@ -615,15 +627,18 @@ svg#graph.dragging{cursor:grabbing}
         sx: event.clientX, sy: event.clientY, moved: false,
         lastT: performance.now(), vx: 0, vy: 0,
       };
+      hideHoverCard();
       svg.setPointerCapture(event.pointerId);
     });
     g.addEventListener("pointerenter", function () {
       if (dragging) return;
       state.hovered = n.id;
       applyFilters();
+      scheduleHoverCard(n);
     });
     g.addEventListener("pointerleave", function () {
       if (state.hovered === n.id) { state.hovered = null; applyFilters(); }
+      if (!state.hoverCard || state.hoverCard.nodeId === n.id) hideHoverCard();
     });
     nodeEls.set(n.id, g);
     nodesLayer.append(g);
@@ -649,9 +664,6 @@ svg#graph.dragging{cursor:grabbing}
       const multi = group.kinds.length > 1;
       const kind = multi ? "multi" : (KIND_LABEL[group.kinds[0]] ? group.kinds[0] : "supports");
       line.setAttribute("class", "edge kind-" + kind + (multi ? " multi" : ""));
-      const title = document.createElementNS(SVG_NS, "title");
-      title.textContent = group.kinds.join(" + ");
-      line.append(title);
       const key = group.source + "->" + group.target;
       const item = {
         key: key,
@@ -778,6 +790,7 @@ svg#graph.dragging{cursor:grabbing}
     playback.revealedNodes = null;
     playback.revealedEdges = null;
     applyFilters();
+    fitView();
     updatePlaybackUi();
   }
 
@@ -790,6 +803,58 @@ svg#graph.dragging{cursor:grabbing}
     } else {
       startPlayback();
     }
+  }
+
+  function clearHoverCardTimer() {
+    if (state.hoverTimer) {
+      clearTimeout(state.hoverTimer);
+      state.hoverTimer = null;
+    }
+  }
+  function hideHoverCard() {
+    clearHoverCardTimer();
+    state.hoverCard = null;
+    hoverEl.classList.remove("visible", "below");
+    hoverEl.setAttribute("aria-hidden", "true");
+  }
+  function scheduleHoverCard(n) {
+    clearHoverCardTimer();
+    hideHoverCard();
+    state.hoverTimer = setTimeout(function () { showHoverCard(n); }, 1200);
+  }
+  function showHoverCard(n) {
+    state.hoverTimer = null;
+    if (dragging || state.hovered !== n.id) return;
+    hoverEl.innerHTML =
+      '<div class="hover-title">' + esc(displayTitle(n)) + '</div>' +
+      '<div class="tag-row"><span class="badge ' + esc(n.type) + '">' +
+      esc(TYPE_LABEL[n.type] || n.type) + '</span></div>' +
+      '<p class="hover-summary">' + esc(n.content) + '</p>' +
+      '<div class="hover-card-arrow"></div>';
+    state.hoverCard = { nodeId: n.id, visible: true };
+    hoverEl.classList.add("visible");
+    hoverEl.setAttribute("aria-hidden", "false");
+    positionHoverCard();
+  }
+  function positionHoverCard() {
+    const card = state.hoverCard;
+    if (!card || !card.visible) return;
+    const n = nodeById.get(card.nodeId);
+    if (!n) return;
+    const sx = n.x * state.k + state.tx;
+    const sy = n.y * state.k + state.ty;
+    const w = hoverEl.offsetWidth, h = hoverEl.offsetHeight;
+    const gap = Math.max(14, n.r * state.k + 12);
+    const margin = 10;
+    const left = clamp(sx - w / 2, margin, Math.max(margin, width - w - margin));
+    const above = sy - gap - h >= margin;
+    const top = above
+      ? sy - gap - h
+      : Math.min(height - h - margin, sy + gap);
+    hoverEl.classList.toggle("below", !above);
+    hoverEl.style.left = left.toFixed(1) + "px";
+    hoverEl.style.top = Math.max(margin, top).toFixed(1) + "px";
+    hoverEl.style.setProperty("--arrow-x", clamp(sx - left, 16, Math.max(16, w - 16)).toFixed(1) + "px");
   }
 
   function renderPositions() {
@@ -811,6 +876,7 @@ svg#graph.dragging{cursor:grabbing}
       item.el.setAttribute("x2", x2.toFixed(2));
       item.el.setAttribute("y2", y2.toFixed(2));
     }
+    positionHoverCard();
   }
 
   function applyTransform() {
@@ -820,23 +886,51 @@ svg#graph.dragging{cursor:grabbing}
     );
   }
 
-  function fitView() {
-    if (!nodes.length) {
-      state.tx = width / 2; state.ty = height / 2; state.k = 1;
+  function fitView(instant) {
+    const live = nodes.filter(nodeIsActive);
+    let targetK, targetTx, targetTy;
+    if (!live.length) {
+      targetK = 1; targetTx = width / 2; targetTy = height / 2;
+    } else {
+      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+      for (const n of live) {
+        const pad = n.r + 24;
+        minX = Math.min(minX, n.x - pad); maxX = Math.max(maxX, n.x + pad);
+        minY = Math.min(minY, n.y - pad); maxY = Math.max(maxY, n.y + pad);
+      }
+      const pad = 36;
+      const bw = Math.max(1, maxX - minX), bh = Math.max(1, maxY - minY);
+      targetK = clamp(Math.min((width - pad * 2) / bw, (height - pad * 2) / bh), 0.2, 1.8);
+      targetTx = width / 2 - ((minX + maxX) / 2) * targetK;
+      targetTy = height / 2 - ((minY + maxY) / 2) * targetK;
+    }
+    state.targetK = targetK;
+    state.targetTx = targetTx;
+    state.targetTy = targetTy;
+    if (instant || !state.cameraReady) {
+      state.cameraReady = true;
+      state.k = targetK; state.tx = targetTx; state.ty = targetTy;
       applyTransform();
+    }
+  }
+
+  // Ease the camera toward the fit target instead of snapping every step; this
+  // keeps playback smooth even when new nodes shift the bounding box.
+  function easeCamera(dt) {
+    const alpha = 1 - Math.pow(0.84, dt);
+    const dk = state.targetK - state.k;
+    const dx = state.targetTx - state.tx;
+    const dy = state.targetTy - state.ty;
+    if (Math.abs(dk) < 0.0005 && Math.abs(dx) < 0.05 && Math.abs(dy) < 0.05) {
+      if (state.k !== state.targetK || state.tx !== state.targetTx || state.ty !== state.targetTy) {
+        state.k = state.targetK; state.tx = state.targetTx; state.ty = state.targetTy;
+        applyTransform();
+      }
       return;
     }
-    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-    for (const n of nodes) {
-      const pad = n.r + 24;
-      minX = Math.min(minX, n.x - pad); maxX = Math.max(maxX, n.x + pad);
-      minY = Math.min(minY, n.y - pad); maxY = Math.max(maxY, n.y + pad);
-    }
-    const pad = 36;
-    const bw = Math.max(1, maxX - minX), bh = Math.max(1, maxY - minY);
-    state.k = clamp(Math.min((width - pad * 2) / bw, (height - pad * 2) / bh), 0.2, 1.8);
-    state.tx = width / 2 - ((minX + maxX) / 2) * state.k;
-    state.ty = height / 2 - ((minY + maxY) / 2) * state.k;
+    state.k += dk * alpha;
+    state.tx += dx * alpha;
+    state.ty += dy * alpha;
     applyTransform();
   }
 
@@ -893,18 +987,20 @@ svg#graph.dragging{cursor:grabbing}
       item.el.classList.toggle("dim", dim);
     }
     searchCount.textContent = terms.length ? matched + " / " + visible + " 匹配" : "";
+    if (state.hoverCard) {
+      const cardNode = nodeById.get(state.hoverCard.nodeId);
+      const el = cardNode && nodeEls.get(cardNode.id);
+      if (!cardNode || !el || el.classList.contains("hidden")) hideHoverCard();
+    }
   }
 
   function renderStats() {
     const counts = { fact: 0, association: 0, imagination: 0 };
     nodes.forEach(function (n) { counts[n.type] = (counts[n.type] || 0) + 1; });
-    const kindCounts = { supports: 0, qualifies: 0, contradicts: 0 };
-    edges.forEach(function (e) { kindCounts[e.kind] = (kindCounts[e.kind] || 0) + 1; });
     const chips = [
       { label: "事实", value: counts.fact, color: TYPE_COLOR.fact },
       { label: "联想", value: counts.association, color: TYPE_COLOR.association },
       { label: "想象", value: counts.imagination, color: TYPE_COLOR.imagination },
-      { label: "关系", value: edges.length, color: "var(--text)" },
     ];
     statsEl.innerHTML = chips.map(function (c) {
       return '<span class="stat"><i class="swatch" style="background:' + c.color + '"></i>' +
@@ -928,23 +1024,13 @@ svg#graph.dragging{cursor:grabbing}
   function renderPanel() {
     const selected = state.selected ? nodeById.get(state.selected) : null;
     if (!selected) {
-      const counts = { fact: 0, association: 0, imagination: 0 };
-      nodes.forEach(function (n) { counts[n.type] = (counts[n.type] || 0) + 1; });
-      let html = '<div class="kicker">TWO LAYERS</div><h2>两层记忆</h2>';
-      html += '<p><span class="badge fact">Layer 1</span> 事实节点来自对话，是 recall 的原始记忆。</p>';
-      html += '<p><span class="badge association">Layer 2</span> Dreaming 生成的联想（以及想象），用 supports / qualifies / contradicts 边连接事实。</p>';
-      html += '<p>点击任意节点查看完整内容与关系；滚轮缩放，拖拽平移，拖拽节点可调整位置。</p>';
-      if (!edges.length) {
-        html += '<div class="hint">第二层还是空的（0 条边）。运行 <code>uv run python scripts/dream_init.py</code> 让 Dreaming 生成 association。</div>';
-      }
-      if (!nodes.length) {
-        html += '<div class="hint">nodes 表为空。确认已运行迁移脚本或数据库路径正确。</div>';
-      }
-      panel.innerHTML = html;
+      panel.innerHTML = "";
+      panel.classList.remove("open");
       return;
     }
     const n = selected;
-    let html = '<div class="kicker">NODE</div><h2>' + esc(displayTitle(n)) + '</h2>';
+    let html = '<button class="panel-close" data-close type="button" aria-label="关闭">×</button>' +
+      '<div class="kicker">NODE</div><h2>' + esc(displayTitle(n)) + '</h2>';
     html += '<div class="tag-row"><span class="badge ' + esc(n.type) + '">' + esc(TYPE_LABEL[n.type] || n.type) + '</span></div>';
     html += '<div class="content-text">' + esc(n.content) + '</div>';
     html += '<dl class="meta">';
@@ -973,9 +1059,11 @@ svg#graph.dragging{cursor:grabbing}
     }
     html += '<button class="clear-btn" data-clear type="button">清除选择</button>';
     panel.innerHTML = html;
+    panel.classList.add("open");
   }
 
   function selectNode(id) {
+    hideHoverCard();
     state.selected = id;
     applyFilters();
     renderPanel();
@@ -1006,6 +1094,7 @@ svg#graph.dragging{cursor:grabbing}
       if (Math.hypot(event.clientX - pan.startX, event.clientY - pan.startY) > 3) pan.moved = true;
       state.tx = pan.tx + (event.clientX - pan.startX);
       state.ty = pan.ty + (event.clientY - pan.startY);
+      state.targetTx = state.tx; state.targetTy = state.ty;
       applyTransform();
     }
   });
@@ -1033,6 +1122,7 @@ svg#graph.dragging{cursor:grabbing}
 
   svg.addEventListener("pointerdown", function (event) {
     if (event.target.closest && event.target.closest(".node")) return;
+    hideHoverCard();
     pan = { startX: event.clientX, startY: event.clientY, tx: state.tx, ty: state.ty, moved: false };
     svg.classList.add("dragging");
     svg.setPointerCapture(event.pointerId);
@@ -1048,6 +1138,7 @@ svg#graph.dragging{cursor:grabbing}
     state.tx = mx - wx * nextK;
     state.ty = my - wy * nextK;
     state.k = nextK;
+    state.targetTx = state.tx; state.targetTy = state.ty; state.targetK = state.k;
     applyTransform();
   }, { passive: false });
 
@@ -1088,7 +1179,7 @@ svg#graph.dragging{cursor:grabbing}
     stage.classList.toggle("no-labels", !state.showLabels);
     event.currentTarget.classList.toggle("active", state.showLabels);
   });
-  document.getElementById("fit").addEventListener("click", fitView);
+  document.getElementById("fit").addEventListener("click", function () { fitView(); });
   playBtn.addEventListener("click", togglePlayback);
   skipBtn.addEventListener("click", finishPlayback);
   speedSelect.addEventListener("change", function () {
@@ -1098,7 +1189,7 @@ svg#graph.dragging{cursor:grabbing}
   panel.addEventListener("click", function (event) {
     const goto = event.target.closest("[data-goto]");
     if (goto) { selectNode(goto.dataset.goto); return; }
-    if (event.target.closest("[data-clear]")) selectNode(null);
+    if (event.target.closest("[data-clear]") || event.target.closest("[data-close]")) selectNode(null);
   });
 
   function resize() {
@@ -1140,6 +1231,7 @@ svg#graph.dragging{cursor:grabbing}
     lastFrame = now;
     stepPhysics(dt);
     renderPositions();
+    easeCamera(dt);
     if (playback.playing) {
       playback.acc += realMs * playback.speed;
       const appeared = [];
@@ -1164,6 +1256,7 @@ svg#graph.dragging{cursor:grabbing}
       } else {
         if (changed) {
           applyFilters();
+          fitView();
           appeared.forEach(function (el) {
             if (el && !el.classList.contains("hidden")) flashAppear(el);
           });
