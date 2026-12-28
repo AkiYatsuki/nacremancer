@@ -8,7 +8,7 @@ from typing import Any, Protocol
 
 from ollama import SystemOneScoreAnswer, chat, systemone
 
-from brain.memory import Memory
+from brain.memory import Memory, topic_candidates_block
 from brain.relationship_extractor import extract_json
 from config.models import LLM, SYSTEM_ONE_MODEL
 from relationship import Relationship
@@ -354,7 +354,12 @@ def _render_previous(
     return "\n".join(lines)
 
 
-def build_memory_prompt(context: Context, *, known: Sequence[str] = ()) -> str:
+def build_memory_prompt(
+    context: Context,
+    *,
+    known: Sequence[str] = (),
+    topics: Sequence[str] = (),
+) -> str:
     """Build the persona-free prompt that asks for one memory entry.
 
     The prompt has an explicit boundary: ``[CURRENT TURN - EXTRACTION
@@ -389,6 +394,9 @@ def build_memory_prompt(context: Context, *, known: Sequence[str] = ()) -> str:
         'subject, e.g. "User loves jazz, especially Coltrane." or "Ani felt '
         'overwhelmed after learning she is a creation." If nothing qualifies, '
         "content is null.\n\n"
+        'Set "topic" to a short title for the memory, prefixed with one fitting '
+        'emoji, e.g. "🎸 music" or "🏠 family". Reuse an existing topic when it '
+        "semantically fits; otherwise create a new one.\n\n"
         "Self-contained Facts and Entity Attribution\n\n"
         "Extracted facts must preserve the correct subject.\n\n"
         "When CURRENT TURN uses pronouns or implicit subjects,\n"
@@ -411,6 +419,7 @@ def build_memory_prompt(context: Context, *, known: Sequence[str] = ()) -> str:
         '  "content": "User\'s sister Mei is allergic to peanuts."\n}\n\n'
         'Output ONLY JSON with keys: decision ("abstain" | "new" | "known" | '
         '"contradict"), content, topic, keywords.\n\n'
+        + topic_candidates_block(topics)
         + known_block
         + f"Scene: {context.scene.strip()}\n\n"
         + "[CURRENT TURN - EXTRACTION TARGET]\n"
@@ -621,15 +630,23 @@ class MemoryState:
         if decision == "known":
             logger.debug("memory | skip known | %s", content)
             return
+        try:
+            topic = self._memory.assign_topic(
+                proposal["topic"], chat_fn=self._chat, model=self._model
+            )
+            topic_label = topic.display if topic is not None else None
+        except Exception:  # topic matching is best-effort; never block
+            logger.debug("topic assignment skipped", exc_info=True)
+            topic_label = proposal["topic"]
         logger.debug(
             "memory | write decision=%s topic=%r | %s",
             decision,
-            proposal["topic"],
+            topic_label,
             content,
         )
         self._memory.remember(
             content,
-            topic=proposal["topic"],
+            topic=topic_label,
             keywords=proposal["keywords"],
             with_whom=context.with_whom,  # [WARN] 可能有问题, with whom 应该交给session来实现.
         )

@@ -32,6 +32,80 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from brain.memory import DEFAULT_DB_PATH  # noqa: E402
+from brain.memory.topics import infer_topic_emoji, split_topic_label  # noqa: E402
+
+
+def _collect_nodes(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    """Read nodes with their Topic name/emoji resolved from the registry.
+
+    Transitional adapter: an unmigrated legacy database still has the string
+    ``nodes.topic`` column; resolve it for display without rewriting the DB.
+    Remove this fallback once the topics migration has landed everywhere.
+    """
+    try:
+        columns = {
+            row[1] for row in conn.execute("PRAGMA table_info(nodes)").fetchall()
+        }
+    except sqlite3.OperationalError:
+        return []
+    if not columns:
+        return []
+    has_topics = bool(
+        conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'topics'"
+        ).fetchone()
+    )
+    if "topic_id" in columns and has_topics:
+        rows = conn.execute(
+            """
+            SELECT nodes.*, t.name AS topic_name, t.emoji AS topic_emoji
+            FROM nodes
+            LEFT JOIN topics AS t ON t.id = nodes.topic_id
+            ORDER BY nodes.type, nodes.happened_at, nodes.id
+            """
+        ).fetchall()
+        return [
+            {
+                "id": row["id"],
+                "type": row["type"],
+                "content": row["content"],
+                "topic_id": row["topic_id"],
+                "topic_name": row["topic_name"],
+                "topic_emoji": row["topic_emoji"],
+                "keywords": [k for k in (row["keywords"] or "").split() if k],
+                "with_whom": row["with_whom"],
+                "happened_at": row["happened_at"],
+                "created_at": row["created_at"],
+                "confidence": row["confidence"],
+                "updated_at": row["updated_at"],
+            }
+            for row in rows
+        ]
+    rows = conn.execute("SELECT * FROM nodes ORDER BY type, happened_at, id").fetchall()
+    nodes: list[dict[str, Any]] = []
+    for row in rows:
+        label = row["topic"] if "topic" in columns else None
+        split = split_topic_label(label) if label else None
+        name, emoji = split if split is not None else (None, None)
+        if name and not emoji:
+            emoji = infer_topic_emoji(name)
+        nodes.append(
+            {
+                "id": row["id"],
+                "type": row["type"],
+                "content": row["content"],
+                "topic_id": None,
+                "topic_name": name,
+                "topic_emoji": emoji,
+                "keywords": [k for k in (row["keywords"] or "").split() if k],
+                "with_whom": row["with_whom"],
+                "happened_at": row["happened_at"],
+                "created_at": row["created_at"],
+                "confidence": row["confidence"],
+                "updated_at": row["updated_at"],
+            }
+        )
+    return nodes
 
 
 def collect_graph(db: Path) -> dict[str, Any]:
@@ -39,15 +113,7 @@ def collect_graph(db: Path) -> dict[str, Any]:
     conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
     conn.row_factory = sqlite3.Row
     try:
-        try:
-            node_rows = [
-                dict(row)
-                for row in conn.execute(
-                    "SELECT * FROM nodes ORDER BY type, happened_at, id"
-                )
-            ]
-        except sqlite3.OperationalError:
-            node_rows = []
+        nodes = _collect_nodes(conn)
         try:
             edge_rows = [
                 dict(row)
@@ -59,22 +125,6 @@ def collect_graph(db: Path) -> dict[str, Any]:
             edge_rows = []
     finally:
         conn.close()
-
-    nodes = [
-        {
-            "id": row["id"],
-            "type": row["type"],
-            "content": row["content"],
-            "topic": row.get("topic"),
-            "keywords": [k for k in (row.get("keywords") or "").split() if k],
-            "with_whom": row.get("with_whom"),
-            "happened_at": row.get("happened_at"),
-            "created_at": row.get("created_at"),
-            "confidence": row.get("confidence"),
-            "updated_at": row.get("updated_at"),
-        }
-        for row in node_rows
-    ]
     node_ids = {node["id"] for node in nodes}
     edges = [
         {
@@ -193,6 +243,7 @@ svg#graph.dragging{cursor:grabbing}
 .node.selected circle,.node.selected polygon{stroke:var(--selected-stroke);stroke-width:2.2;fill-opacity:.42}
 .node.neighbor circle,.node.neighbor polygon{stroke-width:2}
 .node-label{fill:var(--muted);font-size:10px;text-anchor:middle;paint-order:stroke fill;stroke:var(--bg);stroke-width:3px;stroke-linejoin:round;pointer-events:none}
+.node-icon{font-size:10px;text-anchor:middle;dominant-baseline:central;pointer-events:none;user-select:none}
 .node.selected .node-label{fill:var(--text)}
 .node.dim{opacity:.14}
 .node.hidden{display:none}
@@ -222,6 +273,7 @@ svg#graph.dragging{cursor:grabbing}
 .badge.fact{color:var(--fact);border-color:var(--fact-border)}
 .badge.association{color:var(--assoc);border-color:var(--assoc-border)}
 .badge.imagination{color:var(--imag);border-color:var(--imag-border)}
+.tag-row{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 10px}
 .kw{display:inline-block;margin:0 4px 4px 0;padding:1px 7px;border-radius:6px;background:var(--surface-2);font-size:11px;color:var(--muted)}
 .edge-row{display:block;width:100%;text-align:left;background:var(--surface-1);border:1px solid var(--line);border-radius:10px;padding:8px 10px;margin-bottom:6px;color:var(--text);cursor:pointer;font:inherit}
 .edge-row:hover{border-color:var(--line-strong);background:var(--surface-2)}
@@ -294,7 +346,7 @@ svg#graph.dragging{cursor:grabbing}
   const nodes = graph.nodes.map(function (n) {
     return Object.assign({}, n, {
       x: 0, y: 0, vx: 0, vy: 0, degree: 0, r: 0,
-      hay: (n.content + " " + (n.topic || "") + " " + (n.keywords || []).join(" ")).toLowerCase(),
+      hay: (n.content + " " + topicLabel(n) + " " + (n.keywords || []).join(" ")).toLowerCase(),
     });
   });
   const nodeById = new Map(nodes.map(function (n) { return [n.id, n]; }));
@@ -338,13 +390,20 @@ svg#graph.dragging{cursor:grabbing}
     });
   }
   function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+  function topicLabel(n) {
+    const name = String(n.topic_name || "").trim();
+    if (!name) return "";
+    const emoji = String(n.topic_emoji || "").trim();
+    return emoji ? emoji + " " + name : name;
+  }
   function shortLabel(n) {
-    const text = String(n.content || "").replace(/\s+/g, " ").trim();
+    const text = String(n.topic_name || n.content || "").replace(/\s+/g, " ").trim();
     return text.length > 26 ? text.slice(0, 25) + "…" : text;
   }
   function nodeRadius(n) {
     const base = n.type === "fact" ? 6.5 : (n.type === "association" ? 8.5 : 7.5);
-    return base + Math.min(n.degree, 4) * 1.2;
+    const iconBonus = String(n.topic_emoji || "").trim() ? 4 : 0;
+    return base + iconBonus + Math.min(n.degree, 4) * 1.2;
   }
 
   function placeNodes() {
@@ -459,7 +518,14 @@ svg#graph.dragging{cursor:grabbing}
     label.setAttribute("class", "node-label");
     label.setAttribute("y", n.r + 14);
     label.textContent = shortLabel(n);
-    g.append(title, shape, label);
+    const icon = document.createElementNS(SVG_NS, "text");
+    icon.setAttribute("class", "node-icon");
+    icon.setAttribute("text-anchor", "middle");
+    icon.setAttribute("dominant-baseline", "central");
+    icon.textContent = String(n.topic_emoji || "").trim();
+    g.append(title, shape);
+    if (icon.textContent) g.append(icon);
+    g.append(label);
     g.addEventListener("pointerdown", function (event) {
       event.stopPropagation();
       const p = toWorld(event);
@@ -640,10 +706,10 @@ svg#graph.dragging{cursor:grabbing}
       return;
     }
     const n = selected;
-    let html = '<div class="kicker">NODE</div><h2>' + esc(TYPE_LABEL[n.type] || n.type) + '</h2>';
+    let html = '<div class="kicker">NODE</div><h2>' + esc(topicLabel(n) || "未分类") + '</h2>';
+    html += '<div class="tag-row"><span class="badge ' + esc(n.type) + '">' + esc(TYPE_LABEL[n.type] || n.type) + '</span></div>';
     html += '<div class="content-text">' + esc(n.content) + '</div>';
     html += '<dl class="meta">';
-    if (n.topic) html += '<dt>topic</dt><dd>' + esc(n.topic) + '</dd>';
     if (n.keywords && n.keywords.length) {
       html += '<dt>keywords</dt><dd>' + n.keywords.map(function (k) { return '<span class="kw">' + esc(k) + '</span>'; }).join("") + '</dd>';
     }
@@ -662,7 +728,7 @@ svg#graph.dragging{cursor:grabbing}
         return '<button class="edge-row" data-goto="' + esc(other.id) + '" type="button">' +
           '<span class="kind kind-' + esc(e.kind) + '">' + esc(e.kind) + '</span> ' + arrow +
           ' <span class="mono">' + esc(other.id.slice(0, 8)) + '</span>' +
-          '<div class="neighbor">' + esc(other.content) + '</div></button>';
+          '<div class="neighbor">' + esc(topicLabel(other) || other.content) + '</div></button>';
       }).join("");
     } else {
       html += '<h3>关系 · 0</h3><p>这个节点还没有边。</p>';

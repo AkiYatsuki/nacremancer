@@ -63,7 +63,13 @@ def _cjk_terms(query: str) -> list[str]:
 
 def _text(node: Node) -> str:
     return " ".join(
-        part for part in (node.content, node.topic, " ".join(node.keywords)) if part
+        part
+        for part in (
+            node.content,
+            node.topic.name if node.topic else None,
+            " ".join(node.keywords),
+        )
+        if part
     ).lower()
 
 

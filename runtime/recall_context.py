@@ -59,7 +59,7 @@ def _format_item(entry: Node) -> str:
     if entry.happened_at:
         labels.append(entry.happened_at)
     if entry.topic:
-        labels.append(f"topic: {entry.topic.strip()}")
+        labels.append(f"topic: {entry.topic.display.strip()}")
     if entry.with_whom:
         labels.append(f"with: {entry.with_whom}")
     label = " | ".join(labels) or "memory"

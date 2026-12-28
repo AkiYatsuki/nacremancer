@@ -60,8 +60,8 @@ class ContinuityTest(unittest.TestCase):
         # Both entries carry the topic and the user subject.
         scene_entry = self.memory.recall("", topic=SESSION_SCENE_TOPIC)[0]
         summary_entry = self.memory.recall("", topic=SESSION_SUMMARY_TOPIC)[0]
-        self.assertEqual(scene_entry.topic, SESSION_SCENE_TOPIC)
-        self.assertEqual(summary_entry.topic, SESSION_SUMMARY_TOPIC)
+        self.assertEqual(scene_entry.topic.name, SESSION_SCENE_TOPIC)
+        self.assertEqual(summary_entry.topic.name, SESSION_SUMMARY_TOPIC)
         self.assertEqual(scene_entry.with_whom, "subj_user")
         self.assertEqual(summary_entry.with_whom, "subj_user")
 

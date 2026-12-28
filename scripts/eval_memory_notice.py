@@ -687,7 +687,8 @@ def _end_to_end(
                 entry = entries[0]
                 print(
                     f"{row['id']:<14} expected={row['expected']!s:<5} "
-                    f"content={entry.content!r} topic={entry.topic!r} "
+                    f"content={entry.content!r} "
+                    f"topic={entry.topic.display if entry.topic else None!r} "
                     f"keywords={list(entry.keywords)}"
                 )
             else:

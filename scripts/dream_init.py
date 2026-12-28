@@ -92,7 +92,11 @@ def fact_seed_ids(db: Path, *, limit: int | None = None) -> list[str]:
         return []  # database not migrated to v2 yet
     finally:
         store.close()
-    ids = [node.id for node in nodes if node.topic not in CONTINUITY_TOPICS]
+    ids = [
+        node.id
+        for node in nodes
+        if node.topic is None or node.topic.name not in CONTINUITY_TOPICS
+    ]
     return ids[:limit] if limit is not None else ids
 
 

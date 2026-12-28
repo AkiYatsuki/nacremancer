@@ -37,6 +37,7 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from brain.memory import DEFAULT_DB_PATH, Node, SQLite  # noqa: E402
+from brain.memory.topics import topic_from_label  # noqa: E402
 
 CONTINUITY_TOPICS = ("session_scene", "session_summary")
 
@@ -150,14 +151,14 @@ def dedupe_entries(
     return kept, merges
 
 
-def _to_node(row: dict[str, Any]) -> Node:
+def _to_node(row: dict[str, Any], *, topic_id: str | None = None) -> Node:
     keywords = tuple(k for k in (row.get("keywords") or "").split() if k)
     return Node(
         id=row["id"],
         type="fact",
         content=row["content"],
         created_at=row.get("recorded_at") or row["happened_at"],
-        topic=row.get("topic"),
+        topic_id=topic_id,
         keywords=keywords,
         with_whom=row.get("with_whom"),
         happened_at=row.get("happened_at"),
@@ -208,7 +209,15 @@ def migrate(db: Path, *, apply: bool, backup: bool = True, dedupe: bool = True) 
 
     store = SQLite(db)
     try:
-        store.insert_nodes(_to_node(row) for row in pending)
+        nodes: list[Node] = []
+        for row in pending:
+            topic = (
+                topic_from_label(store, row.get("topic")) if row.get("topic") else None
+            )
+            nodes.append(
+                _to_node(row, topic_id=topic.id if topic is not None else None)
+            )
+        store.insert_nodes(nodes)
     finally:
         store.close()
     print(f"imported {len(pending)} fact nodes")

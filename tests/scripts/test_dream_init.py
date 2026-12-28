@@ -48,7 +48,10 @@ def test_fact_seed_ids_exclude_continuity_topics(tmp_path: Path):
     finally:
         store.close()
     continuity_ids = {
-        node.id for node in facts if node.topic in ("session_scene", "session_summary")
+        node.id
+        for node in facts
+        if node.topic is not None
+        and node.topic.name in ("session_scene", "session_summary")
     }
     assert len(ids) == 3
     assert continuity_ids

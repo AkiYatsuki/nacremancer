@@ -36,6 +36,16 @@ class _FakeChat:
         return _Response(self.content)
 
 
+class _SequenceChat:
+    def __init__(self, *contents: str) -> None:
+        self._contents = list(contents)
+        self.calls: list[dict] = []
+
+    def __call__(self, **kwargs) -> _Response:
+        self.calls.append(kwargs)
+        return _Response(self._contents.pop(0))
+
+
 class ParseProposalTest(unittest.TestCase):
     def test_valid_object_is_normalized(self):
         proposal = parse_memory_proposal(
@@ -59,6 +69,12 @@ class ParseProposalTest(unittest.TestCase):
     def test_invalid_json_returns_none(self):
         self.assertIsNone(parse_memory_proposal("not json"))
         self.assertIsNone(parse_memory_proposal("[1, 2, 3]"))
+
+    def test_invalid_topic_becomes_none(self):
+        proposal = parse_memory_proposal(
+            '{"decision": "new", "content": "A note", "topic": 123}'
+        )
+        self.assertIsNone(proposal["topic"])
 
     def test_string_keywords_are_split(self):
         proposal = parse_memory_proposal(
@@ -118,6 +134,121 @@ class BuildPromptTest(unittest.TestCase):
         self.assertIn("Do not assume that the subject is User merely because", prompt)
         self.assertIn("If the referent is ambiguous, do not guess or assign", prompt)
 
+    def test_instructs_topic_with_emoji(self):
+        prompt = build_memory_prompt(
+            Context(scene="s", dialogue={"User": "I play jazz"})
+        )
+        self.assertIn("prefixed with one fitting", prompt)
+        self.assertIn("🎸 music", prompt)
+
+    def test_lists_existing_topic_candidates(self):
+        prompt = build_memory_prompt(
+            Context(scene="s", dialogue={"User": "I play jazz"}),
+            topics=["🎸 Music", "🏠 family"],
+        )
+        self.assertIn("Existing topics", prompt)
+        self.assertIn("🎸 Music", prompt)
+        self.assertIn("🏠 family", prompt)
+
+
+class MemoryTopicAssignmentTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.memory = Memory(Path(self._tmp.name) / "memory.sqlite3")
+
+    def tearDown(self) -> None:
+        self.memory.close()
+        self._tmp.cleanup()
+
+    def _update(self, response: str, *, dialogue: str = "I play jazz."):
+        fake = _FakeChat(response)
+        state = MemoryState(self.memory, chat_fn=fake)
+        state.update(Context(scene="scene", dialogue={"User": dialogue}))
+        return fake
+
+    def test_reuses_existing_topic_selected_by_model(self):
+        self.memory.remember("User owns a guitar.", topic="🎸 Music")
+        fake = self._update(
+            '{"decision": "new", "content": "User plays jazz.", "topic": "🎸 Music"}'
+        )
+
+        entry = self.memory.recall("jazz")[0]
+        self.assertEqual(entry.topic.display, "🎸 Music")
+        self.assertEqual(entry.topic.name, "Music")
+        self.assertEqual(entry.topic.emoji, "🎸")
+        self.assertEqual(len(fake.calls), 1)
+
+    def test_creates_new_topic_when_no_candidate_fits(self):
+        self.memory.remember("User owns a guitar.", topic="🎸 Music")
+        self._update(
+            '{"decision": "new", "content": "User writes Python.", '
+            '"topic": "🐍 python"}'
+        )
+
+        entry = self.memory.recall("python")[0]
+        self.assertEqual(entry.topic.display, "🐍 python")
+        self.assertEqual(entry.topic.name, "python")
+        self.assertEqual(entry.topic.emoji, "🐍")
+
+    def test_emoji_variation_reuses_existing_stored_topic(self):
+        self.memory.remember("User owns a guitar.", topic="🎸 Music")
+        self._update(
+            '{"decision": "new", "content": "User plays jazz.", "topic": "🎵 music"}'
+        )
+
+        entry = self.memory.recall("jazz")[0]
+        self.assertEqual(entry.topic.display, "🎸 Music")
+        self.assertEqual(entry.topic.emoji, "🎸")
+        topics = self.memory.list_topics()
+        self.assertEqual([topic.display for topic in topics], ["🎸 Music"])
+
+    def test_similar_topic_candidate_can_be_selected_by_llm(self):
+        self.memory.remember("User owns a guitar.", topic="🎸 Music")
+        existing = self.memory.list_topics()[0]
+        fake = _SequenceChat(
+            '{"decision": "new", "content": "User plays jazz.", '
+            '"topic": "musical hobbies"}',
+            '{"matched_topic_id": "' + existing.id + '"}',
+        )
+        state = MemoryState(self.memory, chat_fn=fake)
+
+        state.update(Context(scene="scene", dialogue={"User": "I play jazz."}))
+
+        entry = self.memory.recall("jazz")[0]
+        self.assertEqual(entry.topic_id, existing.id)
+        self.assertEqual(entry.topic.display, "🎸 Music")
+        self.assertEqual(len(fake.calls), 2)
+        self.assertIn("musical hobbies", fake.calls[1]["messages"][0]["content"])
+        self.assertIn(existing.id, fake.calls[1]["messages"][0]["content"])
+
+    def test_similar_topic_candidate_can_be_rejected_for_new_topic(self):
+        self.memory.remember("User owns a guitar.", topic="🎸 Music")
+        fake = _SequenceChat(
+            '{"decision": "new", "content": "User plays jazz.", '
+            '"topic": "musical hobbies"}',
+            '{"matched_topic_id": null}',
+        )
+        state = MemoryState(self.memory, chat_fn=fake)
+
+        state.update(Context(scene="scene", dialogue={"User": "I play jazz."}))
+
+        entry = self.memory.recall("jazz")[0]
+        self.assertEqual(entry.topic.display, "musical hobbies")
+
+    def test_missing_or_invalid_topic_is_safe(self):
+        self._update('{"decision": "new", "content": "User plays jazz."}')
+        entry = self.memory.recall("jazz")[0]
+        self.assertIsNone(entry.topic)
+        self.assertIsNone(entry.topic_id)
+
+        self._update(
+            '{"decision": "new", "content": "User writes Python.", "topic": 42}',
+            dialogue="I write Python.",
+        )
+        entry = self.memory.recall("python")[0]
+        self.assertIsNone(entry.topic)
+        self.assertIsNone(entry.topic_id)
+
 
 class MemoryStateUpdateTest(unittest.TestCase):
     def setUp(self) -> None:
@@ -145,7 +276,7 @@ class MemoryStateUpdateTest(unittest.TestCase):
 
         entry = self.memory.recall("jazz")[0]
         self.assertEqual(entry.content, "User plays jazz on weekends.")
-        self.assertEqual(entry.topic, "music")
+        self.assertEqual(entry.topic.display, "music")
         self.assertEqual(entry.keywords, ("jazz", "weekend"))
         self.assertEqual(entry.with_whom, "subj_user")
         self.assertEqual(fake.calls[0]["format"], "json")

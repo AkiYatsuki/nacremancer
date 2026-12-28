@@ -19,6 +19,7 @@ from .models import DreamState, Node
 from .operations import attach_sources, create_association, revise_association
 from .recall import recall
 from .store import SQLite
+from .topics import list_topics, topic_candidates_block
 
 DEFAULT_MAX_STEPS = 10
 DEFAULT_MAX_MODEL_CALLS = 12
@@ -191,10 +192,14 @@ def build_dream_messages(
     """Build the initial system + user messages for a dream run."""
     seeds = list(seed_ids)
     seed_block = "\n".join(_render_seed(store, seed_id) for seed_id in seeds)
+    topic_block = topic_candidates_block(
+        [topic.display for topic in list_topics(store)]
+    )
     user_content = (
         "[Dream seed: nodes to begin with]\n"
         f"{seed_block or '(no seeds)'}\n\n"
-        "These seed nodes are the starting point, not the only material you "
+        + topic_block
+        + "These seed nodes are the starting point, not the only material you "
         "may inspect. Search or inspect related memories when that helps "
         "judge the evidence. Return your first JSON action now."
     )
@@ -409,11 +414,13 @@ def execute_action(
 
         if action.action == "create_association":
             source_ids = list(arguments.get("source_ids") or ())
+            topic = arguments.get("topic")
             node_id = create_association(
                 store,
                 content=str(arguments["content"]),
                 source_ids=source_ids,
                 confidence=float(arguments["confidence"]),
+                topic=str(topic) if topic is not None else None,
             )
             if state is not None:
                 state.created_nodes.append(node_id)

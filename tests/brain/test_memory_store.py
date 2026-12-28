@@ -56,7 +56,8 @@ class TestRemember(MemoryTestCase):
         entry = self.memory.recall("TTS")[0]
 
         self.assertEqual(entry.id, memory_id)
-        self.assertEqual(entry.topic, "voice")
+        self.assertEqual(entry.topic.name, "voice")
+        self.assertEqual(entry.topic_id, entry.topic.id)
         self.assertEqual(entry.keywords, ("TTS", "cut-off"))
         self.assertEqual(entry.with_whom, "subj_user")
         self.assertEqual(entry.happened_at, "2026-12-07T10:00:00+00:00")

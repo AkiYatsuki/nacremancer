@@ -1,8 +1,8 @@
 """SQLite storage for the memory graph.
 
-Two tables: ``nodes`` and ``edges``. Search is deliberately simple LIKE
-matching shared by ``recall`` and dreaming; semantic retrieval can be added
-later behind the same store.
+Three tables: ``topics`` (navigation registry), ``nodes`` and ``edges``.
+Search is deliberately simple LIKE matching shared by ``recall`` and dreaming;
+semantic retrieval can be added later behind the same store.
 """
 
 from __future__ import annotations
@@ -12,26 +12,36 @@ from collections.abc import Iterable
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .models import Edge, Node
+from .migrate_topics import migrate_legacy_topics
+from .models import Edge, Node, Topic
+from .topics import normalize_topic_name
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 3
 
 _SCHEMA = """
+CREATE TABLE IF NOT EXISTS topics (
+    id          TEXT PRIMARY KEY,
+    name        TEXT NOT NULL,
+    emoji       TEXT,
+    normalized  TEXT NOT NULL UNIQUE
+);
+
 CREATE TABLE IF NOT EXISTS nodes (
     id          TEXT PRIMARY KEY,
     type        TEXT NOT NULL,
     content     TEXT NOT NULL,
-    topic       TEXT,
+    topic_id    TEXT,
     keywords    TEXT NOT NULL DEFAULT '',
     with_whom   TEXT,
     happened_at TEXT,
     created_at  TEXT NOT NULL,
     confidence  REAL,
-    updated_at  TEXT
+    updated_at  TEXT,
+    FOREIGN KEY (topic_id) REFERENCES topics(id) ON DELETE SET NULL
 );
 CREATE INDEX IF NOT EXISTS idx_nodes_type ON nodes(type);
 CREATE INDEX IF NOT EXISTS idx_nodes_person ON nodes(with_whom, happened_at);
-CREATE INDEX IF NOT EXISTS idx_nodes_topic ON nodes(topic);
+CREATE INDEX IF NOT EXISTS idx_nodes_topic_id ON nodes(topic_id);
 CREATE INDEX IF NOT EXISTS idx_nodes_time ON nodes(created_at);
 
 CREATE TABLE IF NOT EXISTS edges (
@@ -46,22 +56,51 @@ CREATE TABLE IF NOT EXISTS edges (
 CREATE INDEX IF NOT EXISTS idx_edges_target ON edges(target_id);
 """
 
+_NODE_SELECT = """
+SELECT nodes.*,
+       t.name AS topic_name,
+       t.emoji AS topic_emoji,
+       t.normalized AS topic_normalized
+FROM nodes
+LEFT JOIN topics AS t ON t.id = nodes.topic_id
+"""
+
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _to_topic(row: sqlite3.Row) -> Topic:
+    return Topic(
+        id=row["id"],
+        name=row["name"],
+        emoji=row["emoji"],
+        normalized=row["normalized"],
+    )
+
+
 def _to_node(row: sqlite3.Row) -> Node:
     keywords = tuple(k for k in (row["keywords"] or "").split() if k)
+    keys = set(row.keys())
+    topic_id = row["topic_id"] if "topic_id" in keys else None
+    topic = None
+    if topic_id and "topic_name" in keys and row["topic_name"] is not None:
+        topic = Topic(
+            id=topic_id,
+            name=row["topic_name"],
+            emoji=row["topic_emoji"],
+            normalized=row["topic_normalized"],
+        )
     return Node(
         id=row["id"],
         type=row["type"],
         content=row["content"],
-        topic=row["topic"],
+        created_at=row["created_at"],
+        topic_id=topic_id,
+        topic=topic,
         keywords=keywords,
         with_whom=row["with_whom"],
         happened_at=row["happened_at"],
-        created_at=row["created_at"],
         confidence=row["confidence"],
         updated_at=row["updated_at"],
     )
@@ -77,7 +116,7 @@ def _to_edge(row: sqlite3.Row) -> Edge:
 
 
 class SQLite:
-    """Small SQLite-backed node/edge store."""
+    """Small SQLite-backed node/edge/topic store."""
 
     def __init__(self, path: str | Path, *, read_only: bool = False) -> None:
         self.path = Path(path)
@@ -87,21 +126,114 @@ class SQLite:
             self._conn = sqlite3.connect(
                 f"file:{self.path}?mode=ro", uri=True, check_same_thread=False
             )
-        else:
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            self._conn = sqlite3.connect(self.path, check_same_thread=False)
-            self._conn.executescript(_SCHEMA)
-            self._conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
-            self._conn.commit()
+            self._conn.row_factory = sqlite3.Row
+            self._conn.execute("PRAGMA foreign_keys = ON")
+            return
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._conn = sqlite3.connect(self.path, check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA foreign_keys = ON")
+        previous_version = self._conn.execute("PRAGMA user_version").fetchone()[0]
+        try:
+            migrate_legacy_topics(self._conn, self.path, backup=True)
+            self._conn.executescript(_SCHEMA)
+            if previous_version < SCHEMA_VERSION:
+                self._backfill_topic_emojis()
+            self._conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+            self._conn.commit()
+        except Exception:
+            self._conn.close()
+            raise
+
+    def _backfill_topic_emojis(self) -> None:
+        """One-time v2->v3 pass: give legacy emoji-less Topics a display icon."""
+        from .topics import infer_topic_emoji
+
+        rows = self._conn.execute(
+            "SELECT id, name FROM topics WHERE emoji IS NULL OR TRIM(emoji) = ''"
+        ).fetchall()
+        if not rows:
+            return
+        with self._conn:
+            for row in rows:
+                self._conn.execute(
+                    "UPDATE topics SET emoji = ? WHERE id = ?",
+                    (infer_topic_emoji(row["name"]), row["id"]),
+                )
+
+    def insert_topic(self, topic: Topic) -> None:
+        with self._conn:
+            self._conn.execute(
+                """
+                INSERT INTO topics (id, name, emoji, normalized)
+                VALUES (?, ?, ?, ?)
+                """,
+                (topic.id, topic.name, topic.emoji, topic.normalized),
+            )
+
+    def get_topic(self, topic_id: str) -> Topic | None:
+        row = self._conn.execute(
+            "SELECT * FROM topics WHERE id = ?", (topic_id,)
+        ).fetchone()
+        return _to_topic(row) if row else None
+
+    def get_topic_by_normalized(self, normalized: str) -> Topic | None:
+        row = self._conn.execute(
+            "SELECT * FROM topics WHERE normalized = ?", (normalized,)
+        ).fetchone()
+        return _to_topic(row) if row else None
+
+    def topics_missing_emoji(self) -> list[Topic]:
+        rows = self._conn.execute(
+            "SELECT * FROM topics "
+            "WHERE emoji IS NULL OR TRIM(emoji) = '' ORDER BY normalized, id"
+        ).fetchall()
+        return [_to_topic(row) for row in rows]
+
+    def set_topic_emoji(self, topic_id: str, emoji: str) -> bool:
+        with self._conn:
+            cursor = self._conn.execute(
+                "UPDATE topics SET emoji = ? WHERE id = ? "
+                "AND (emoji IS NULL OR TRIM(emoji) = '')",
+                (emoji, topic_id),
+            )
+        return cursor.rowcount > 0
+
+    def list_topics(
+        self, *, limit: int = 20, exclude_normalized: Iterable[str] = ()
+    ) -> list[Topic]:
+        """Bounded Topic records ordered by most recent node usage."""
+        if limit <= 0:
+            return []
+        excluded = tuple(exclude_normalized)
+        clauses: list[str] = []
+        params: list[object] = []
+        if excluded:
+            clauses.append(f"t.normalized NOT IN ({', '.join('?' for _ in excluded)})")
+            params.extend(excluded)
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        params.append(limit)
+        rows = self._conn.execute(
+            f"""
+            SELECT t.id, t.name, t.emoji, t.normalized,
+                   MAX(COALESCE(n.happened_at, n.created_at)) AS last_seen
+            FROM topics AS t
+            LEFT JOIN nodes AS n ON n.topic_id = t.id
+            {where}
+            GROUP BY t.id, t.name, t.emoji, t.normalized
+            ORDER BY COALESCE(last_seen, '') DESC, t.normalized, t.id
+            LIMIT ?
+            """,
+            params,
+        ).fetchall()
+        return [_to_topic(row) for row in rows]
 
     def insert_node(self, node: Node) -> None:
         with self._conn:
             self._conn.execute(
                 """
                 INSERT INTO nodes (
-                    id, type, content, topic, keywords, with_whom,
+                    id, type, content, topic_id, keywords, with_whom,
                     happened_at, created_at, confidence, updated_at
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
@@ -109,7 +241,7 @@ class SQLite:
                     node.id,
                     node.type,
                     node.content,
-                    node.topic,
+                    node.topic_id,
                     " ".join(node.keywords),
                     node.with_whom,
                     node.happened_at,
@@ -126,7 +258,7 @@ class SQLite:
                 node.id,
                 node.type,
                 node.content,
-                node.topic,
+                node.topic_id,
                 " ".join(node.keywords),
                 node.with_whom,
                 node.happened_at,
@@ -140,7 +272,7 @@ class SQLite:
             self._conn.executemany(
                 """
                 INSERT INTO nodes (
-                    id, type, content, topic, keywords, with_whom,
+                    id, type, content, topic_id, keywords, with_whom,
                     happened_at, created_at, confidence, updated_at
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
@@ -149,7 +281,7 @@ class SQLite:
 
     def get_node(self, node_id: str) -> Node | None:
         row = self._conn.execute(
-            "SELECT * FROM nodes WHERE id = ?", (node_id,)
+            f"{_NODE_SELECT} WHERE nodes.id = ?", (node_id,)
         ).fetchone()
         return _to_node(row) if row else None
 
@@ -219,14 +351,14 @@ class SQLite:
         clauses: list[str] = []
         params: list[str] = []
         if types:
-            clauses.append(f"type IN ({', '.join('?' for _ in types)})")
+            clauses.append(f"nodes.type IN ({', '.join('?' for _ in types)})")
             params.extend(types)
         if with_whom is not None:
-            clauses.append("with_whom = ?")
+            clauses.append("nodes.with_whom = ?")
             params.append(with_whom)
         if topic is not None:
-            clauses.append("topic = ?")
-            params.append(topic)
+            clauses.append("t.normalized = ?")
+            params.append(normalize_topic_name(topic))
         return (" AND ".join(clauses), params)
 
     def search_like(
@@ -237,7 +369,7 @@ class SQLite:
         with_whom: str | None = None,
         topic: str | None = None,
     ) -> list[Node]:
-        """Return nodes matching any term in content/topic/keywords."""
+        """Return nodes matching any term in content/topic name/keywords."""
         if not terms:
             return []
         filters, params = self._filters(types=types, with_whom=with_whom, topic=topic)
@@ -245,11 +377,12 @@ class SQLite:
         for term in terms:
             pattern = f"%{term}%"
             term_clauses.append(
-                "(content LIKE ? OR COALESCE(topic, '') LIKE ? OR keywords LIKE ?)"
+                "(nodes.content LIKE ? OR COALESCE(t.name, '') LIKE ? "
+                "OR nodes.keywords LIKE ?)"
             )
             params.extend([pattern, pattern, pattern])
         where = f"WHERE {' AND '.join(filter(None, [filters, '(' + ' OR '.join(term_clauses) + ')']))}"
-        rows = self._conn.execute(f"SELECT * FROM nodes {where}", params).fetchall()
+        rows = self._conn.execute(f"{_NODE_SELECT} {where}", params).fetchall()
         return [_to_node(row) for row in rows]
 
     def recent(
@@ -267,8 +400,9 @@ class SQLite:
         params.append(limit)
         rows = self._conn.execute(
             f"""
-            SELECT * FROM nodes {where}
-            ORDER BY COALESCE(happened_at, created_at) DESC, created_at DESC, id
+            {_NODE_SELECT} {where}
+            ORDER BY COALESCE(nodes.happened_at, nodes.created_at) DESC,
+                     nodes.created_at DESC, nodes.id
             LIMIT ?
             """,
             params,

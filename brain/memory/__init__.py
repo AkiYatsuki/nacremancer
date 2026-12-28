@@ -13,10 +13,10 @@ from pathlib import Path
 
 from .dreaming import (
     ActionResult,
+    ChatDreamModel,
     DreamAction,
     DreamContext,
     Dreamer,
-    ChatDreamModel,
     build_dream_messages,
     build_dream_system_prompt,
     dream,
@@ -26,11 +26,19 @@ from .dreaming import (
     parse_dream_action,
     search_nodes,
 )
-from .models import DreamState, Edge, Node
+from .models import DreamState, Edge, Node, Topic
 from .operations import attach_sources, create_association, revise_association
 from .recall import recall as recall_nodes
 from .remember import remember as remember_node
 from .store import SQLite
+from .topics import (
+    TOPIC_CANDIDATE_LIMIT,
+    assign_topic,
+    find_similar_topics,
+    get_or_create_topic,
+    list_topics,
+    topic_candidates_block,
+)
 
 __all__ = [
     "ActionResult",
@@ -41,6 +49,7 @@ __all__ = [
     "Edge",
     "Memory",
     "Node",
+    "Topic",
     "ChatDreamModel",
     "SQLite",
     "attach_sources",
@@ -50,10 +59,15 @@ __all__ = [
     "dream",
     "evaluate_stop",
     "execute_action",
+    "assign_topic",
+    "find_similar_topics",
+    "get_or_create_topic",
     "inspect_node",
+    "list_topics",
     "parse_dream_action",
     "revise_association",
     "search_nodes",
+    "topic_candidates_block",
 ]
 
 DEFAULT_DB_PATH = Path("data") / "memory" / "ani_memory.sqlite3"
@@ -113,6 +127,21 @@ class Memory:
             with_whom=with_whom,
             topic=topic,
         )
+
+    def list_topics(self, *, limit: int = TOPIC_CANDIDATE_LIMIT) -> list[Topic]:
+        return list_topics(self._store, limit=limit)
+
+    def get_topic(self, topic_id: str) -> Topic | None:
+        return self._store.get_topic(topic_id)
+
+    def assign_topic(
+        self,
+        topic: str | None,
+        *,
+        chat_fn=None,
+        model: str = "",
+    ) -> Topic | None:
+        return assign_topic(self._store, topic, chat_fn=chat_fn, model=model)
 
     def close(self) -> None:
         self._store.close()

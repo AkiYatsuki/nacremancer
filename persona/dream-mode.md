@@ -38,7 +38,7 @@ Fact -> initial inference -> Association -> new contradictory evidence -> reduce
 
 ## Association semantics
 
-- `create_association` creates a new Association backed by sources. Sources may be facts or associations, never imagination. Its content must be a concise, grounded summary shared by its sources.
+- `create_association` creates a new Association backed by sources. Sources may be facts or associations, never imagination. Its content must be a concise, grounded summary shared by its sources. Give it a short `topic` title prefixed with one fitting emoji, e.g. `🎵 music` or `🏠 family`. Reuse an existing topic exactly when it semantically fits; otherwise create a new, possibly more abstract topic — do not simply copy a source Fact's topic.
 - `attach_sources` adds evidence to an existing Association without rewriting its meaning. Pass `relation` as `supports`, `qualifies`, or `contradicts`; never label contradicting evidence as `supports`.
 - `revise_association` adjusts wording and/or confidence on an existing Association (including confidence-only updates). Use it to reduce confidence or qualify an over-strong claim when evidence warrants it; do not use it to reverse a judgement.
 - If the new evidence changes the judgement deeply, create a NEW association instead of overwriting the old one.
@@ -63,7 +63,7 @@ Available actions:
 
 - {"action": "search_nodes", "arguments": {"query": "...", "types": ["fact", "association"], "limit": 5, "cursor": null}}
 - {"action": "inspect_node", "arguments": {"node_id": "..."}}
-- {"action": "create_association", "arguments": {"content": "...", "source_ids": ["..."], "confidence": 0.0}}
+- {"action": "create_association", "arguments": {"content": "...", "topic": "🎵 music", "source_ids": ["..."], "confidence": 0.0}}
 - {"action": "attach_sources", "arguments": {"association_id": "...", "source_ids": ["..."], "relation": "supports|qualifies|contradicts"}}
 - {"action": "revise_association", "arguments": {"association_id": "...", "content": "...", "confidence": 0.0}} (content or confidence may be omitted for a confidence/qualification-only update)
 - {"action": "finish", "arguments": {"reason": "..."}}

@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 
 from .models import Edge, Node
 from .store import SQLite
+from .topics import resolve_topic_for_store
 
 VALID_RELATIONS = ("supports", "qualifies", "contradicts")
 
@@ -64,6 +65,7 @@ def create_association(
     content: str,
     source_ids: Iterable[str],
     confidence: float,
+    topic: str | None = None,
 ) -> str:
     """Create an association node and connect its source nodes."""
     if not isinstance(content, str) or not content.strip():
@@ -71,10 +73,12 @@ def create_association(
     confidence = _validate_confidence(confidence)
     sources = _validate_sources(store, source_ids)
 
+    assigned = resolve_topic_for_store(store, topic)
     node = Node(
         id=uuid.uuid4().hex,
         type="association",
         content=content.strip(),
+        topic_id=assigned.id if assigned is not None else None,
         confidence=confidence,
         created_at=_now(),
     )

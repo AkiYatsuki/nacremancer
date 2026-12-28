@@ -82,7 +82,8 @@ def test_apply_imports_facts_and_is_idempotent(tmp_path: Path):
         assert node is not None
         assert node.type == "fact"
         assert node.content == "User likes jazz."
-        assert node.topic == "music"
+        assert node.topic.name == "music"
+        assert node.topic_id is not None
         assert node.keywords == ("jazz", "coltrane")
         assert node.with_whom == "subj_user"
         assert node.happened_at == "2026-12-07T10:00:00+00:00"

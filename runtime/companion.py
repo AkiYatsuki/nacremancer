@@ -109,7 +109,8 @@ def _prompt_with_recall(
             logger.debug(
                 "recall | matches=%s",
                 [
-                    f"{entry.topic or 'untitled'}: {entry.content[:60]!r}"
+                    f"{entry.topic.display if entry.topic else 'untitled'}: "
+                    f"{entry.content[:60]!r}"
                     for entry in entries
                 ],
             )

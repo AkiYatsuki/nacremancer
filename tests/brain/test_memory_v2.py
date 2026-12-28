@@ -9,16 +9,17 @@ from pathlib import Path
 
 from brain.memory import (
     ActionResult,
+    ChatDreamModel,
     DreamAction,
     DreamContext,
     Dreamer,
-    ChatDreamModel,
     SQLite,
     attach_sources,
     build_dream_messages,
     build_dream_system_prompt,
     create_association,
     inspect_node,
+    list_topics,
     parse_dream_action,
     recall_nodes,
     remember_node,
@@ -52,7 +53,8 @@ class TestRememberRecall(MemoryV2TestCase):
 
         self.assertEqual(node.id, fact_id)
         self.assertEqual(node.type, "fact")
-        self.assertEqual(node.topic, "music")
+        self.assertEqual(node.topic.display, "music")
+        self.assertEqual(node.topic_id, self.store.get_topic(node.topic_id).id)
         self.assertEqual(node.keywords, ("jazz",))
         self.assertEqual(node.with_whom, "subj_user")
         self.assertEqual(node.happened_at, "2026-12-07T10:00:00+00:00")
@@ -103,7 +105,9 @@ class TestOperations(MemoryV2TestCase):
             content="User is musical.",
             source_ids=[fact_id],
             confidence=0.7,
+            topic="🎵 music",
         )
+        self.assertEqual(self.store.get_node(association_id).topic.display, "🎵 music")
 
         self.assertEqual(
             [
@@ -202,6 +206,104 @@ class TestOperations(MemoryV2TestCase):
             )
 
 
+class TestTopics(MemoryV2TestCase):
+    def test_association_reuses_existing_topic_across_emoji_variation(self):
+        fact_id = remember_node(self.store, "User loves jazz.", topic="🎸 Music")
+        association_id = create_association(
+            self.store,
+            content="User is musical.",
+            source_ids=[fact_id],
+            confidence=0.7,
+            topic="🎵 music",
+        )
+
+        self.assertEqual(
+            self.store.get_node(association_id).topic.display,
+            "🎸 Music",
+        )
+
+    def test_association_can_create_a_new_topic(self):
+        fact_id = remember_node(self.store, "User loves jazz.", topic="music")
+        association_id = create_association(
+            self.store,
+            content="User is musical.",
+            source_ids=[fact_id],
+            confidence=0.7,
+            topic="🎨 creativity",
+        )
+
+        self.assertEqual(
+            self.store.get_node(association_id).topic.display,
+            "🎨 creativity",
+        )
+
+    def test_cross_domain_association_keeps_abstract_topic(self):
+        music_id = remember_node(self.store, "User plays guitar.", topic="🎸 music")
+        code_id = remember_node(self.store, "User writes Python.", topic="💻 coding")
+        association_id = create_association(
+            self.store,
+            content="User expresses structure and rhythm in both hobbies.",
+            source_ids=[music_id, code_id],
+            confidence=0.6,
+            topic="🎨 creativity",
+        )
+
+        topic = self.store.get_node(association_id).topic
+        self.assertEqual(topic.display, "🎨 creativity")
+        self.assertNotIn(topic.name, {"music", "coding"})
+
+    def test_invalid_topic_is_dropped(self):
+        fact_id = remember_node(
+            self.store,
+            "User loves jazz.",
+            topic=123,  # type: ignore[arg-type]
+        )
+        association_id = create_association(
+            self.store,
+            content="User is musical.",
+            source_ids=[fact_id],
+            confidence=0.5,
+            topic="   ",
+        )
+
+        self.assertIsNone(self.store.get_node(fact_id).topic)
+        self.assertIsNone(self.store.get_node(fact_id).topic_id)
+        self.assertIsNone(self.store.get_node(association_id).topic)
+        self.assertIsNone(self.store.get_node(association_id).topic_id)
+
+    def test_high_similarity_topic_is_reused(self):
+        fact_id = remember_node(
+            self.store,
+            "User is interested in MBTI.",
+            topic="Personality types and MBTI",
+        )
+        association_id = create_association(
+            self.store,
+            content="User explores their personality type.",
+            source_ids=[fact_id],
+            confidence=0.6,
+            topic="MBTI personality types, self-identification",
+        )
+
+        self.assertEqual(
+            self.store.get_node(association_id).topic.display,
+            "Personality types and MBTI",
+        )
+
+    def test_continuity_topics_are_not_topic_candidates(self):
+        remember_node(self.store, "Scene text.", topic="session_scene")
+        remember_node(self.store, "Summary text.", topic="session_summary")
+        remember_node(self.store, "User loves jazz.", topic="🎸 Music")
+
+        self.assertEqual(
+            [topic.display for topic in list_topics(self.store)],
+            ["🎸 Music"],
+        )
+
+        remembered = remember_node(self.store, "Scene text.", topic="session_scene")
+        self.assertEqual(self.store.get_node(remembered).topic.name, "session_scene")
+
+
 class ScriptedModel:
     def __init__(self, decisions):
         self._decisions = list(decisions)
@@ -219,6 +321,7 @@ class TestDreaming(MemoryV2TestCase):
                 {
                     "action": "create_association",
                     "content": "User is musical.",
+                    "topic": "🎵 music",
                     "source_ids": [fact_id],
                     "confidence": 0.6,
                 },
@@ -230,6 +333,8 @@ class TestDreaming(MemoryV2TestCase):
 
         self.assertEqual(report["stop_reason"], "good enough")
         self.assertEqual(len(report["created_associations"]), 1)
+        created = self.store.get_node(report["created_associations"][0])
+        self.assertEqual(created.topic.display, "🎵 music")
         self.assertEqual(report["attached_edges"], 1)
         self.assertIn(fact_id, report["discovered_nodes"])
 
@@ -332,6 +437,28 @@ class TestDreamMessages(MemoryV2TestCase):
         self.assertIn("Epistemic lifecycle", prompt)
         self.assertIn("already inspected evidence", prompt)
         self.assertIn("Never repeat an identical", prompt)
+        self.assertIn("prefixed with one fitting emoji", prompt)
+        self.assertIn('"topic": "🎵 music"', prompt)
+
+    def test_dream_create_association_reuses_existing_topic(self):
+        fact_id = remember_node(self.store, "User loves jazz.", topic="🎸 Music")
+        model = ScriptedModel(
+            [
+                {
+                    "action": "create_association",
+                    "content": "User is musical.",
+                    "topic": "🎵 music",
+                    "source_ids": [fact_id],
+                    "confidence": 0.6,
+                },
+                {"action": "finish", "reason": "done"},
+            ]
+        )
+
+        report = Dreamer(self.store, model).dream([fact_id])
+
+        created = self.store.get_node(report["created_associations"][0])
+        self.assertEqual(created.topic.display, "🎸 Music")
 
     def test_dream_prompt_uses_dream_mode_file_and_excludes_chat_contract(self):
         core = Path("persona/ani-core.md").read_text(encoding="utf-8").strip()
@@ -355,6 +482,18 @@ class TestDreamMessages(MemoryV2TestCase):
         self.assertIn("ANI_CORE_SENTINEL", messages[0]["content"])
         self.assertIn(fact_id, messages[1]["content"])
         self.assertIn("User avoids phone calls.", messages[1]["content"])
+
+    def test_build_dream_messages_lists_existing_topic_candidates(self):
+        fact_id = remember_node(self.store, "User loves jazz.", topic="🎸 Music")
+        remember_node(self.store, "User adopted a cat.", topic="🐾 Pets")
+        remember_node(self.store, "Scene text.", topic="session_scene")
+
+        messages = build_dream_messages(self.store, [fact_id])
+
+        user_content = messages[1]["content"]
+        self.assertIn("Existing topics", user_content)
+        self.assertIn("🐾 Pets", user_content)
+        self.assertNotIn("session_scene", user_content)
 
     def test_parse_dream_action_accepts_fenced_json(self):
         action = parse_dream_action(
@@ -388,6 +527,7 @@ class TestDreamMessages(MemoryV2TestCase):
         self.assertEqual(context.messages[2]["role"], "user")
         self.assertEqual(user["type"], "action_result")
         self.assertEqual(user["status"], "success")
+
 
 
 class TestChatDreamModel(MemoryV2TestCase):

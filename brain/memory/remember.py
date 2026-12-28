@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 
 from .models import Node
 from .store import SQLite
+from .topics import resolve_topic_for_store
 
 
 def _clean_keywords(keywords: Iterable[str] | str | None) -> tuple[str, ...]:
@@ -37,11 +38,12 @@ def remember(
     if not isinstance(content, str) or not content.strip():
         raise ValueError("memory content must be non-empty text")
     created_at = now or datetime.now(timezone.utc).isoformat()
+    assigned = resolve_topic_for_store(store, topic)
     node = Node(
         id=uuid.uuid4().hex,
         type="fact",
         content=content.strip(),
-        topic=topic.strip() if topic else None,
+        topic_id=assigned.id if assigned is not None else None,
         keywords=_clean_keywords(keywords),
         with_whom=with_whom.strip() if with_whom else None,
         happened_at=happened_at or created_at,
