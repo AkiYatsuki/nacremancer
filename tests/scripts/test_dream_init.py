@@ -5,7 +5,7 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
-from brain.memory import DreamAction, Memory, ChatDreamModel, SQLite
+from brain.memory import ChatDreamModel, DreamAction, Memory, SQLite
 from scripts.dream_init import (
     build_dream_model,
     fact_seed_ids,

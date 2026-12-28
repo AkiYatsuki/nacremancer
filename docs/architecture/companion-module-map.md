@@ -11,7 +11,8 @@
 1. **Composition root**：选哪个 store、哪个 TTS client、哪个 notice 超参、开不开模型预热，
    全部集中在一个构造点。升级模型/替换后端/注入 fake 只改这里。
 2. **生命周期 owner**：`open()` 建资源，`close()` 按固定顺序释放
-   （播放器 → notice drain → boundary review → 续接写入）。这个顺序是领域规则。
+   （播放器 → notice drain → boundary review → 续接写入）；随后 `dream()` 触发一次
+   session-end dreaming（ephemeral 跳过，best-effort）。这个顺序是领域规则。
 3. **一回合的 use case**（`turn`）：`trim → add_user → 建记录 → prompt → speak →
 add_assistant → notice.submit`。`chat.py` 的 `input()` 循环只是驱动者；换语音输入/Web
    不影响它。
@@ -38,6 +39,8 @@ runtime/__init__.py                   导出 Companion
 runtime/companion.py                  Companion：装配 + 一回合（turn）编排 + 生命周期
 voice/reply.py                        Speaker：LLM 流 → 守卫 → TTS → 播放，一轮回复
 brain/system_one/notice_worker.py     NoticeWorker：后台 notice 队列 + 线程 + 让位 gate
+brain/memory/dreaming.py              Dreamer loop / dream / dream_facts / seed helpers
+brain/memory/dream_client.py          dream 模型 transport + build_dream_model
 session/continuity.py                 会话续接：load / save（scene + summary）
 brain/language/output_guard.py        + GuardedSentence / strip_actions / guard_sentence
 session/session.py                    + turns property
@@ -91,7 +94,7 @@ flowchart TD
 
 ```python
 def companion_loop(companion: Companion) -> None: ...  # input() → companion.turn()；EOF 退出
-def main(argv=None) -> None: ...  # configure_debug → Companion.open → opening/loop → close
+def main(argv=None) -> None: ...  # configure_debug → Companion.open → opening/loop → close → dream
 ```
 
 ### `runtime/companion.py`
@@ -108,6 +111,7 @@ class Companion:
         # trim → add_user → ensure_record → prompt(recall+relationship) →
         # speak → add_assistant → worker.submit(session.context(rounds))
     def close(self) -> None: ...           # speaker.close → worker.stop → boundary → continuity.save
+    def dream(self) -> list[dict]: ...     # session-end dreaming；ephemeral 跳过；失败仅记日志
 ```
 
 模块级辅助：`period_for(hour)`、`_prompt_with_recall`、`_with_relationship_context`、
@@ -120,7 +124,8 @@ class Companion:
 直接构造 `Companion(ephemeral=True)`）把本次会话当作临时的：仍读取已有 memory 与
 relationship 渲染进 prompt，但所有长期写入都不发生：notice 不传 memory/relationship
 （跳过 `MemoryState` 与 `RelationshipState`，保留内存态 `SessionState`），首轮不建
-relationship record，`close()` 不跑 session boundary、不写 `session_scene`/`session_summary`。
+relationship record，`close()` 不跑 session boundary、不写 `session_scene`/`session_summary`，
+`dream()` 也直接跳过。
 测试仍按硬规则使用临时路径注入；真实模型手测用这个模式，避免污染 `data/`。
 
 ### `voice/reply.py`

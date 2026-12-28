@@ -11,6 +11,7 @@ from collections.abc import Iterable
 from datetime import datetime, timezone
 from pathlib import Path
 
+from .dream_client import build_dream_model
 from .dreaming import (
     ActionResult,
     ChatDreamModel,
@@ -20,11 +21,14 @@ from .dreaming import (
     build_dream_messages,
     build_dream_system_prompt,
     dream,
+    dream_facts,
     evaluate_stop,
     execute_action,
+    fact_seed_ids,
     inspect_node,
     parse_dream_action,
     search_nodes,
+    seed_batches,
 )
 from .models import DreamState, Edge, Node, Topic
 from .operations import attach_sources, create_association, revise_association
@@ -55,8 +59,12 @@ __all__ = [
     "attach_sources",
     "build_dream_messages",
     "build_dream_system_prompt",
+    "build_dream_model",
     "create_association",
     "dream",
+    "dream_facts",
+    "fact_seed_ids",
+    "seed_batches",
     "evaluate_stop",
     "execute_action",
     "assign_topic",

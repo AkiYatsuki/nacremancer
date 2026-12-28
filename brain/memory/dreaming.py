@@ -9,9 +9,13 @@ of real assistant Action messages and user ActionResult messages.
 from __future__ import annotations
 
 import json
+import logging
 import re
+import sqlite3
+import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -21,12 +25,16 @@ from .recall import recall
 from .store import SQLite
 from .topics import list_topics, topic_candidates_block
 
+logger = logging.getLogger(__name__)
+
 DEFAULT_MAX_STEPS = 10
 DEFAULT_MAX_MODEL_CALLS = 12
 DEFAULT_MAX_NEW_NODES = 8
 DEFAULT_MAX_NEW_EDGES = 24
 DEFAULT_MAX_SEARCH_RESULTS = 10
 DEFAULT_NO_PROGRESS_LIMIT = 2
+DEFAULT_SESSION_BATCH_SIZE = 4
+CONTINUITY_TOPICS = ("session_scene", "session_summary")
 
 _PERSONA_DIR = Path(__file__).resolve().parents[2] / "persona"
 _ANI_CORE_PATH = _PERSONA_DIR / "ani-core.md"
@@ -207,6 +215,51 @@ def build_dream_messages(
         {"role": "system", "content": build_dream_system_prompt(persona)},
         {"role": "user", "content": user_content},
     ]
+
+
+def _parse_timestamp(value: object) -> datetime | None:
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed
+
+
+def fact_seed_ids(
+    db: Path | str,
+    *,
+    since: datetime | None = None,
+    limit: int | None = None,
+) -> list[str]:
+    """Fact ids ordered newest-first, excluding transient continuity topics."""
+    if since is not None and since.tzinfo is None:
+        since = since.replace(tzinfo=timezone.utc)
+    store = SQLite(db, read_only=True)
+    try:
+        nodes = store.recent(limit=limit or 10_000, types=("fact",))
+    except sqlite3.OperationalError:
+        return []  # database not migrated to v2 yet
+    finally:
+        store.close()
+    ids: list[str] = []
+    for node in nodes:
+        if node.topic is not None and node.topic.name in CONTINUITY_TOPICS:
+            continue
+        if since is not None:
+            created = _parse_timestamp(node.created_at)
+            if created is not None and created < since:
+                continue
+        ids.append(node.id)
+    return ids[:limit] if limit is not None else ids
+
+
+def seed_batches(ids: list[str], size: int) -> list[list[str]]:
+    size = max(1, size)
+    return [ids[index : index + size] for index in range(0, len(ids), size)]
 
 
 def _extract_json_object(raw: str) -> Any:
@@ -564,7 +617,17 @@ class Dreamer:
         )
 
     def dream(self, seed_ids: Iterable[str] = ()) -> dict[str, Any]:
+        started = time.perf_counter()
         seed_list = list(seed_ids)
+        logger.info(
+            "dream | start | at=%s seeds=%d max_steps=%d max_nodes=%d max_edges=%d",
+            datetime.now().isoformat(timespec="milliseconds"),
+            len(seed_list),
+            self.max_steps,
+            self.max_new_nodes,
+            self.max_new_edges,
+        )
+        logger.debug("dream | seeds | ids=%s", seed_list)
         state = DreamState(seed_ids=seed_list, discovered_nodes=set(seed_list))
         context = DreamContext(
             seed_ids=list(state.seed_ids),
@@ -575,7 +638,15 @@ class Dreamer:
         self.last_context = context
         seen_actions: set[tuple[str, str]] = set()
         while not self.evaluate_stop(state):
+            step_number = state.step_count + 1
+            step_started = time.perf_counter()
             budget = max(0, self.max_steps - state.step_count)
+            logger.debug(
+                "dream | step %d | decide | budget=%d since_start=%.3fs",
+                step_number,
+                budget,
+                step_started - started,
+            )
             try:
                 decision = self.model.decide(context=context, budget=budget)
                 action = DreamAction.from_decision(decision)
@@ -583,6 +654,13 @@ class Dreamer:
                 state.model_calls += 1
                 state.step_count += 1
                 error_text = f"model error: {exc}"
+                logger.warning(
+                    "dream | step %d | model_error | %s decide=%.3fs since_start=%.3fs",
+                    step_number,
+                    error_text,
+                    time.perf_counter() - step_started,
+                    time.perf_counter() - started,
+                )
                 # Keep assistant/user alternation for strict chat templates.
                 context.append_action(
                     DreamAction(
@@ -601,11 +679,26 @@ class Dreamer:
 
             state.model_calls += 1
             state.step_count += 1
+            decided_at = time.perf_counter()
+            logger.debug(
+                "dream | step %d | action | action=%s arguments=%s "
+                "decide=%.3fs since_start=%.3fs",
+                step_number,
+                action.action,
+                json.dumps(action.arguments, ensure_ascii=False, sort_keys=True),
+                decided_at - step_started,
+                decided_at - started,
+            )
             context.append_action(action)
 
             if action.action == "finish":
                 reason = str(action.arguments.get("reason") or "finished")
                 state.stop(reason)
+                logger.info(
+                    "dream | finish | reason=%r since_start=%.3fs",
+                    reason,
+                    time.perf_counter() - started,
+                )
                 context.append_result(
                     ActionResult(
                         action="finish",
@@ -620,6 +713,11 @@ class Dreamer:
                 json.dumps(action.arguments, sort_keys=True, ensure_ascii=False),
             )
             if action_key in seen_actions:
+                logger.debug(
+                    "dream | step %d | duplicate | action=%s",
+                    step_number,
+                    action.action,
+                )
                 result = _error(
                     action.action,
                     "duplicate action: identical arguments were already tried; "
@@ -627,13 +725,48 @@ class Dreamer:
                 )
             else:
                 seen_actions.add(action_key)
+                execute_started = time.perf_counter()
                 result = self.execute_action(action, state)
+                executed_at = time.perf_counter()
+                logger.debug(
+                    "dream | step %d | execute | action=%s status=%s "
+                    "changed=%s progress=%s error=%r result=%s "
+                    "exec=%.3fs since_start=%.3fs",
+                    step_number,
+                    action.action,
+                    result.status,
+                    result.changed,
+                    result.progress,
+                    result.error,
+                    json.dumps(result.result, ensure_ascii=False, default=str)[:500],
+                    executed_at - execute_started,
+                    executed_at - started,
+                )
             context.append_result(result)
             if result.progress:
                 state.no_progress_count = 0
             else:
                 state.no_progress_count += 1
 
+        elapsed = time.perf_counter() - started
+        logger.info(
+            "dream | done | stop=%s steps=%d calls=%d created=%d edges=%d "
+            "revised=%d elapsed=%.3fs",
+            state.stop_reason,
+            state.step_count,
+            state.model_calls,
+            len(state.created_nodes),
+            state.created_edges,
+            len(state.revised_nodes),
+            elapsed,
+        )
+        logger.debug(
+            "dream | done | created_ids=%s revised_ids=%s discovered=%d inspected=%d",
+            list(state.created_nodes),
+            list(state.revised_nodes),
+            len(state.discovered_nodes),
+            len(state.inspected_nodes),
+        )
         return {
             "created_associations": list(state.created_nodes),
             "attached_edges": state.created_edges,
@@ -672,3 +805,91 @@ def dream(
         no_progress_limit=no_progress_limit,
         persona=persona,
     ).dream(seed_ids)
+
+
+def dream_facts(
+    db: Path | str,
+    *,
+    model: DreamModel,
+    since: datetime | None = None,
+    batch: int = DEFAULT_SESSION_BATCH_SIZE,
+    max_steps: int = DEFAULT_MAX_STEPS,
+    limit: int | None = None,
+) -> list[dict[str, Any]]:
+    """Run bounded dream batches over facts written since ``since``.
+
+    One model instance is reused across batches; the store is opened and
+    closed here. An empty seed set is a no-op that returns ``[]``. Model or
+    store errors propagate so the caller decides whether to swallow them
+    (the runtime treats session-end dreaming as best-effort).
+    """
+    started = time.perf_counter()
+    db_path = Path(db)
+    ids = fact_seed_ids(db_path, since=since, limit=limit)
+    batches = seed_batches(ids, batch)
+    logger.info(
+        "dream | session | start | at=%s db=%s model=%s facts=%d batches=%d "
+        "batch_size=%d max_steps=%d since=%s",
+        datetime.now().isoformat(timespec="milliseconds"),
+        db_path,
+        getattr(model, "model", "") or type(model).__name__,
+        len(ids),
+        len(batches),
+        max(1, batch),
+        max_steps,
+        since.isoformat() if since is not None else "all",
+    )
+    logger.debug("dream | session | seed_ids=%s", ids)
+    if not batches:
+        logger.info(
+            "dream | session | skip | no facts | elapsed=%.3fs",
+            time.perf_counter() - started,
+        )
+        return []
+
+    store = SQLite(db_path)
+    reports: list[dict[str, Any]] = []
+    try:
+        for index, batch_ids in enumerate(batches, 1):
+            batch_started = time.perf_counter()
+            logger.info(
+                "dream | session | batch %d/%d | start | at=%s seeds=%d",
+                index,
+                len(batches),
+                datetime.now().isoformat(timespec="milliseconds"),
+                len(batch_ids),
+            )
+            logger.debug(
+                "dream | session | batch %d/%d | seed_ids=%s",
+                index,
+                len(batches),
+                batch_ids,
+            )
+            report = dream(store, batch_ids, model=model, max_steps=max_steps)
+            reports.append(report)
+            logger.info(
+                "dream | session | batch %d/%d | done | created=%d edges=%d "
+                "revised=%d stop=%s steps=%d calls=%d elapsed=%.3fs",
+                index,
+                len(batches),
+                len(report.get("created_associations") or ()),
+                report.get("attached_edges", 0),
+                len(report.get("revised_associations") or ()),
+                report.get("stop_reason"),
+                report.get("steps", 0),
+                report.get("model_calls", 0),
+                time.perf_counter() - batch_started,
+            )
+        logger.info(
+            "dream | session | complete | at=%s batches=%d created=%d edges=%d "
+            "revised=%d elapsed=%.3fs",
+            datetime.now().isoformat(timespec="milliseconds"),
+            len(reports),
+            sum(len(r.get("created_associations") or ()) for r in reports),
+            sum(r.get("attached_edges", 0) for r in reports),
+            sum(len(r.get("revised_associations") or ()) for r in reports),
+            time.perf_counter() - started,
+        )
+        return reports
+    finally:
+        store.close()

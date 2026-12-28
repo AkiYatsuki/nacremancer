@@ -3,15 +3,17 @@
 import os
 import tempfile
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
 
-from brain.memory import Memory
+from brain.memory import Memory, SQLite, remember_node
 from brain.system_one.notice_worker import NoticeJob
 from runtime.companion import (
     Companion,
     _open_memory,
     _open_relationship,
+    _run_session_dream,
     ephemeral_session_enabled,
     make_notice_runner,
 )
@@ -375,6 +377,134 @@ class CompanionTest(unittest.TestCase):
             session.messages[-1], {"role": "assistant", "content": "hi back"}
         )
         self.assertEqual(len(worker.submitted), 1)
+
+    def test_dream_skips_ephemeral_and_unconfigured_runner(self):
+        session = Session("seed", scene_description="a room")
+        runner_called = []
+
+        def runner(*args, **kwargs):
+            runner_called.append((args, kwargs))
+            return [{"stop_reason": "done"}]
+
+        ephemeral = Companion(
+            session=session,
+            memory=None,
+            relationship=None,
+            speaker=_FakeSpeaker([]),
+            worker=_FakeWorker(),
+            ephemeral=True,
+            dream_runner=runner,
+        )
+        self.assertEqual(ephemeral.dream(), [])
+        self.assertEqual(runner_called, [])
+
+        unconfigured = Companion(
+            session=session,
+            memory=None,
+            relationship=None,
+            speaker=_FakeSpeaker([]),
+            worker=_FakeWorker(),
+        )
+        self.assertEqual(unconfigured.dream(), [])
+
+    def test_dream_delegates_with_memory_path_and_session_start(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            memory = Memory(Path(tmp) / "memory.sqlite3")
+            try:
+                started = datetime(2026, 12, 25, 1, 0, tzinfo=timezone.utc)
+                called = {}
+
+                def runner(db_path, *, since):
+                    called["db_path"] = db_path
+                    called["since"] = since
+                    return [{"stop_reason": "done"}]
+
+                companion = Companion(
+                    session=Session("seed", scene_description="a room"),
+                    memory=memory,
+                    relationship=None,
+                    speaker=_FakeSpeaker([]),
+                    worker=_FakeWorker(),
+                    session_started_at=started,
+                    dream_runner=runner,
+                )
+
+                reports = companion.dream()
+
+                self.assertEqual(reports, [{"stop_reason": "done"}])
+                self.assertEqual(called["db_path"], memory.path)
+                self.assertEqual(called["since"], started)
+            finally:
+                memory.close()
+
+    def test_dream_swallows_runner_failure(self):
+        def broken_runner(*args, **kwargs):
+            raise RuntimeError("dream unavailable")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            memory = Memory(Path(tmp) / "memory.sqlite3")
+            try:
+                companion = Companion(
+                    session=Session("seed", scene_description="a room"),
+                    memory=memory,
+                    relationship=None,
+                    speaker=_FakeSpeaker([]),
+                    worker=_FakeWorker(),
+                    dream_runner=broken_runner,
+                )
+                self.assertEqual(companion.dream(), [])
+            finally:
+                memory.close()
+
+    def test_run_session_dream_builds_model_once_per_run(self):
+        class _ScriptedModel:
+            def __init__(self, decisions):
+                self._decisions = list(decisions)
+                self.calls = 0
+
+            def decide(self, *, context, budget):
+                self.calls += 1
+                return self._decisions.pop(0)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "memory.sqlite3"
+            store = SQLite(path)
+            try:
+                fact_id = remember_node(
+                    store,
+                    "User loves jazz.",
+                    topic="🎸 Music",
+                    now="2026-12-25T01:00:00+00:00",
+                )
+            finally:
+                store.close()
+            model = _ScriptedModel(
+                [
+                    {
+                        "action": "create_association",
+                        "content": "User is musical.",
+                        "topic": "🎵 music",
+                        "source_ids": [fact_id],
+                        "confidence": 0.6,
+                    },
+                    {"action": "finish", "reason": "done"},
+                ]
+            )
+            builds = []
+
+            def fake_build():
+                builds.append(1)
+                return model
+
+            with patch("runtime.companion.build_dream_model", side_effect=fake_build):
+                reports = _run_session_dream(
+                    path,
+                    since=datetime(2026, 12, 25, 0, 30, tzinfo=timezone.utc),
+                )
+
+            self.assertEqual(len(builds), 1)
+            self.assertEqual(len(reports), 1)
+            self.assertEqual(model.calls, 2)
 
 
 if __name__ == "__main__":

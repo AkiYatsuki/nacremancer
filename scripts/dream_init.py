@@ -19,8 +19,6 @@ Run from the repo root::
 from __future__ import annotations
 
 import argparse
-import os
-import sqlite3
 import sys
 from pathlib import Path
 
@@ -28,81 +26,21 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from brain.memory import (  # noqa: E402
     DEFAULT_DB_PATH,
-    ChatDreamModel,
     SQLite,
     dream,
 )
+from brain.memory.dream_client import (  # noqa: E402
+    SILICONFLOW_DEFAULT_MODEL,
+    build_dream_model,
+)
 from brain.memory.dreaming import (  # noqa: E402
+    CONTINUITY_TOPICS,
     DEFAULT_MAX_STEPS,
     DreamModel,
+    fact_seed_ids,
+    seed_batches,
 )
-from config.models import DREAM_BACKEND, DREAM_LLM, LLM  # noqa: E402
-from scripts.eval_dreaming_benchmark import OpenAICompatChat  # noqa: E402
-
-SILICONFLOW_DEFAULT_MODEL = DREAM_LLM
-CONTINUITY_TOPICS = ("session_scene", "session_summary")
-
-
-def _load_env_value(name: str) -> str:
-    path = Path(".env")
-    if path.exists():
-        for line in path.read_text(encoding="utf-8").splitlines():
-            stripped = line.strip()
-            if not stripped or stripped.startswith("#") or "=" not in stripped:
-                continue
-            key, value = stripped.split("=", 1)
-            if key.strip() == name:
-                return value.strip().strip('"').strip("'")
-    value = os.environ.get(name)
-    if not value:
-        raise RuntimeError(f"missing credential in environment or .env: {name}")
-    return value
-
-
-def build_dream_model(
-    backend: str = DREAM_BACKEND,
-    model_name: str | None = None,
-    *,
-    num_ctx: int = 8192,
-) -> DreamModel:
-    """Build the DreamModel for ``backend`` (``ollama`` or ``siliconflow``)."""
-    if backend == "siliconflow":
-        name = model_name or SILICONFLOW_DEFAULT_MODEL
-        chat = OpenAICompatChat(
-            base_url=os.environ.get(
-                "SILICONFLOW_BASE_URL", "https://api.siliconflow.cn/v1"
-            ),
-            api_key=_load_env_value("SILICONFLOW_API_KEY"),
-            model=name,
-        )
-        return ChatDreamModel(
-            chat_fn=chat,
-            model=name,
-            options={"temperature": 0.2, "num_predict": 800},
-        )
-    return ChatDreamModel(model=model_name or LLM, options={"num_ctx": num_ctx})
-
-
-def fact_seed_ids(db: Path, *, limit: int | None = None) -> list[str]:
-    """Fact ids ordered newest-first, excluding transient continuity topics."""
-    store = SQLite(db, read_only=True)
-    try:
-        nodes = store.recent(limit=limit or 10_000, types=("fact",))
-    except sqlite3.OperationalError:
-        return []  # database not migrated to v2 yet
-    finally:
-        store.close()
-    ids = [
-        node.id
-        for node in nodes
-        if node.topic is None or node.topic.name not in CONTINUITY_TOPICS
-    ]
-    return ids[:limit] if limit is not None else ids
-
-
-def seed_batches(ids: list[str], size: int) -> list[list[str]]:
-    size = max(1, size)
-    return [ids[index : index + size] for index in range(0, len(ids), size)]
+from config.models import DREAM_BACKEND  # noqa: E402
 
 
 def run_dream_init(

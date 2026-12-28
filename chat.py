@@ -1,7 +1,8 @@
 """Companion entrypoint: read a line, run one turn, repeat.
 
-All wiring, turn orchestration and teardown live in ``runtime.companion``; this
-file only owns the terminal loop and process-level lifecycle.
+All wiring, turn orchestration and teardown live in ``runtime.companion``;
+this file only owns the terminal loop and process-level lifecycle. On session end
+(EOF or Ctrl-C) it closes the companion and triggers session-end dreaming.
 """
 
 import argparse
@@ -47,7 +48,11 @@ def main(argv: list[str] | None = None) -> None:
     except KeyboardInterrupt:
         pass
     finally:
-        companion.close()
+        try:
+            companion.close()
+        finally:
+            # Session end: dream over the facts written during this session.
+            companion.dream()
 
 
 if __name__ == "__main__":

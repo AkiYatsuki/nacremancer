@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import tempfile
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 
 from brain.memory import (
@@ -18,6 +19,8 @@ from brain.memory import (
     build_dream_messages,
     build_dream_system_prompt,
     create_association,
+    dream_facts,
+    fact_seed_ids,
     inspect_node,
     list_topics,
     parse_dream_action,
@@ -528,6 +531,100 @@ class TestDreamMessages(MemoryV2TestCase):
         self.assertEqual(user["type"], "action_result")
         self.assertEqual(user["status"], "success")
 
+
+class _RecordingModel:
+    def __init__(self, decisions):
+        self._decisions = list(decisions)
+        self.calls = 0
+
+    def decide(self, *, context, budget):
+        self.calls += 1
+        return self._decisions.pop(0)
+
+
+class TestDreamSession(MemoryV2TestCase):
+    def test_fact_seed_ids_filters_since_and_continuity(self):
+        old = remember_node(
+            self.store,
+            "Old jazz fact.",
+            topic="🎸 Music",
+            now="2026-12-25T00:00:00+00:00",
+        )
+        new = remember_node(
+            self.store,
+            "New jazz fact.",
+            topic="🎸 Music",
+            now="2026-12-25T02:00:00+00:00",
+        )
+        remember_node(
+            self.store,
+            "Scene text.",
+            topic="session_scene",
+            now="2026-12-25T03:00:00+00:00",
+        )
+
+        ids = fact_seed_ids(
+            self.path, since=datetime(2026, 12, 25, 1, 0, tzinfo=timezone.utc)
+        )
+
+        self.assertIn(new, ids)
+        self.assertNotIn(old, ids)
+        self.assertEqual(len(ids), 1)
+
+    def test_dream_facts_reuses_model_and_logs_timeline(self):
+        first = remember_node(
+            self.store,
+            "User loves jazz.",
+            topic="🎸 Music",
+            now="2026-12-25T01:00:00+00:00",
+        )
+        second = remember_node(
+            self.store,
+            "User plays guitar.",
+            topic="🎸 Music",
+            now="2026-12-25T01:05:00+00:00",
+        )
+        model = _RecordingModel(
+            [
+                {
+                    "action": "create_association",
+                    "content": "User is musical.",
+                    "topic": "🎵 music",
+                    "source_ids": [first],
+                    "confidence": 0.6,
+                },
+                {"action": "finish", "reason": "batch1"},
+                {
+                    "action": "create_association",
+                    "content": "User practices guitar.",
+                    "topic": "🎵 music",
+                    "source_ids": [second],
+                    "confidence": 0.6,
+                },
+                {"action": "finish", "reason": "batch2"},
+            ]
+        )
+
+        with self.assertLogs("brain.memory.dreaming", level="DEBUG") as logs:
+            reports = dream_facts(
+                self.path,
+                model=model,
+                since=datetime(2026, 12, 25, 0, 30, tzinfo=timezone.utc),
+                batch=1,
+            )
+
+        self.assertEqual(len(reports), 2)
+        self.assertEqual(model.calls, 4)
+        self.assertEqual([len(r["created_associations"]) for r in reports], [1, 1])
+        created = self.store.get_node(reports[0]["created_associations"][0])
+        self.assertEqual(created.topic.display, "🎸 Music")
+        text = "\n".join(logs.output)
+        self.assertIn("dream | session | start", text)
+        self.assertIn("dream | start", text)
+        self.assertIn("dream | step 1 | action", text)
+        self.assertIn("dream | session | batch 1/2 | done", text)
+        self.assertIn("dream | session | complete", text)
+        self.assertIn("elapsed=", text)
 
 
 class TestChatDreamModel(MemoryV2TestCase):

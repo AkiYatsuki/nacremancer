@@ -14,13 +14,16 @@ from __future__ import annotations
 
 import logging
 import os
+import time
 from collections.abc import Callable
-from datetime import datetime
+from datetime import datetime, timezone
 
 import ollama
 from fishaudio import FishAudio
 
 from brain.memory import Memory
+from brain.memory.dream_client import build_dream_model
+from brain.memory.dreaming import dream_facts
 from brain.system_one.notice import Context, notice
 from brain.system_one.notice_worker import (
     NOTICE_MAX_WORKERS,
@@ -49,6 +52,21 @@ logger = logging.getLogger(__name__)
 
 
 SCENE = "You are Ani, a 22-year-old goth woman, talking with the user"
+
+
+def _run_session_dream(db_path, *, since) -> list[dict]:
+    """Build one dream model and reuse it for the whole session-end run."""
+    started = time.perf_counter()
+    at = datetime.now().isoformat(timespec="milliseconds")
+    logger.info("dream | session_end | model | at=%s building", at)
+    model = build_dream_model()
+    logger.info(
+        "dream | session_end | model | at=%s ready model=%s build=%.3fs",
+        datetime.now().isoformat(timespec="milliseconds"),
+        getattr(model, "model", "") or type(model).__name__,
+        time.perf_counter() - started,
+    )
+    return dream_facts(db_path, since=since, model=model)
 
 
 _FALSE = {"0", "false", "no", "off"}
@@ -283,6 +301,8 @@ class Companion:
         notice_rounds: int = NOTICE_ROUNDS,
         ephemeral: bool = False,
         foreground: ForegroundActivity | None = None,
+        session_started_at: datetime | None = None,
+        dream_runner: Callable[..., list[dict]] | None = None,
     ) -> None:
         self.session = session
         self.memory = memory
@@ -294,6 +314,8 @@ class Companion:
         self.notice_rounds = notice_rounds
         self.ephemeral = ephemeral
         self.foreground = foreground or ForegroundActivity()
+        self.session_started_at = session_started_at
+        self.dream_runner = dream_runner
 
     @classmethod
     def open(cls, *, ephemeral: bool | None = None) -> "Companion":
@@ -305,6 +327,7 @@ class Companion:
         if ephemeral is None:
             ephemeral = ephemeral_session_enabled()
         now = datetime.now()
+        started_at = now.astimezone(timezone.utc)
         period = period_for(now.hour)
         memory = _open_memory(read_only=ephemeral)
         relationship = _open_relationship(
@@ -369,6 +392,8 @@ class Companion:
             worker=worker,
             ephemeral=ephemeral,
             foreground=foreground,
+            session_started_at=started_at,
+            dream_runner=_run_session_dream,
         )
         _warmup_chat_model()
         worker.start()
@@ -481,3 +506,49 @@ class Companion:
         # Remember how this session ended for the next opening.
         if not self.ephemeral:
             continuity.save(self.memory, self.session, with_whom=self.target_id)
+
+    def dream(self) -> list[dict]:
+        """Run session-end dreaming over facts written since this session began.
+
+        Best-effort: failures are logged and never break shutdown. Ephemeral
+        sessions never write memory, so they skip this step entirely. One model
+        instance is built per run and reused for every action and batch.
+        """
+        started = time.perf_counter()
+        at = datetime.now().isoformat(timespec="milliseconds")
+        if self.ephemeral:
+            logger.info("dream | session_end | skip | at=%s ephemeral session", at)
+            return []
+        if self.dream_runner is None:
+            logger.debug(
+                "dream | session_end | skip | at=%s dream runner not configured", at
+            )
+            return []
+        if self.memory is None or not hasattr(self.memory, "path"):
+            logger.info("dream | session_end | skip | at=%s memory unavailable", at)
+            return []
+        since = self.session_started_at
+        logger.info(
+            "dream | session_end | request | at=%s session=%s turns=%d since=%s",
+            at,
+            getattr(self.session, "session_id", ""),
+            self.session.turns,
+            since.isoformat() if since is not None else "all",
+        )
+        try:
+            reports = self.dream_runner(self.memory.path, since=since)
+        except Exception:
+            logger.warning(
+                "dream | session_end | failed | at=%s elapsed=%.3fs",
+                datetime.now().isoformat(timespec="milliseconds"),
+                time.perf_counter() - started,
+                exc_info=True,
+            )
+            return []
+        logger.info(
+            "dream | session_end | complete | at=%s reports=%d elapsed=%.3fs",
+            datetime.now().isoformat(timespec="milliseconds"),
+            len(reports or ()),
+            time.perf_counter() - started,
+        )
+        return list(reports or ())
