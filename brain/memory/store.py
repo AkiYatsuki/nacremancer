@@ -312,6 +312,19 @@ class SQLite:
             )
         return self.get_node(node_id)
 
+    def set_node_topic(self, node_id: str, topic_id: str | None) -> bool:
+        """Assign or clear a node's Topic reference; returns whether a row matched."""
+        with self._conn:
+            cursor = self._conn.execute(
+                """
+                UPDATE nodes
+                SET topic_id = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (topic_id, _now(), node_id),
+            )
+        return cursor.rowcount > 0
+
     def insert_edge(self, edge: Edge) -> bool:
         """Insert an edge; return False when the same edge already exists."""
         with self._conn:

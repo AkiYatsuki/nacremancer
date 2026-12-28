@@ -167,14 +167,14 @@ _HTML_TEMPLATE = r"""<!doctype html>
 <style>
 :root{
   color-scheme:dark;
-  --bg:#2e3440; --bg-glow:#3b4252; --panel:#3b4252; --panel-2:#434c5e;
-  --stage-bg:rgba(46,52,64,.55); --grid:rgba(216,222,233,.035); --overlay-bg:rgba(46,52,64,.82);
+  --bg:#1f232b; --bg-glow:#262b35; --panel:#2b303a; --panel-2:#343a46;
+  --stage-bg:rgba(20,23,29,.72); --overlay-bg:rgba(24,27,33,.86);
   --line:rgba(216,222,233,.12); --line-strong:rgba(216,222,233,.32);
   --text:#eceff4; --muted:#b8c2d4; --faint:#7b88a1;
   --surface-1:rgba(236,239,244,.03); --surface-2:rgba(236,239,244,.06); --surface-3:rgba(236,239,244,.08); --surface-4:rgba(236,239,244,.09);
-  --fact:#88c0d0; --assoc:#ebcb8b; --imag:#b48ead;
-  --fact-fill:rgba(136,192,208,.20); --assoc-fill:rgba(235,203,139,.20); --imag-fill:rgba(180,142,173,.18);
-  --fact-border:rgba(136,192,208,.4); --assoc-border:rgba(235,203,139,.42); --imag-border:rgba(180,142,173,.42);
+  --fact:#9aa3b2; --assoc:#ebcb8b; --imag:#b48ead;
+  --fact-fill:rgba(154,163,178,.20); --assoc-fill:rgba(235,203,139,.20); --imag-fill:rgba(180,142,173,.18);
+  --fact-border:rgba(154,163,178,.4); --assoc-border:rgba(235,203,139,.42); --imag-border:rgba(180,142,173,.42);
   --supports:#a3be8c; --qualifies:#ebcb8b; --contradicts:#bf616a;
   --selected-stroke:#eceff4;
   --hint-bg:rgba(235,203,139,.06); --hint-border:rgba(235,203,139,.42);
@@ -182,7 +182,7 @@ _HTML_TEMPLATE = r"""<!doctype html>
 body.light{
   color-scheme:light;
   --bg:#eceff4; --bg-glow:#e5e9f0; --panel:#e5e9f0; --panel-2:#d8dee9;
-  --stage-bg:rgba(236,239,244,.62); --grid:rgba(46,52,64,.055); --overlay-bg:rgba(236,239,244,.9);
+  --stage-bg:rgba(236,239,244,.62); --overlay-bg:rgba(236,239,244,.9);
   --line:rgba(46,52,64,.14); --line-strong:rgba(46,52,64,.34);
   --text:#2e3440; --muted:#4c566a; --faint:#6c7a94;
   --surface-1:rgba(46,52,64,.04); --surface-2:rgba(46,52,64,.07); --surface-3:rgba(46,52,64,.09); --surface-4:rgba(46,52,64,.11);
@@ -226,31 +226,48 @@ h1 span{color:var(--faint);font-weight:400;font-size:13px;margin-left:8px;letter
 .btn{border:1px solid var(--line);background:var(--surface-1);color:var(--muted);border-radius:10px;padding:7px 11px;font-size:12px;cursor:pointer;font-family:inherit}
 .btn:hover{color:var(--text);border-color:var(--line-strong)}
 .btn.active{color:var(--text);background:var(--surface-4)}
+.playback{display:flex;gap:6px;align-items:center}
+.play-status{font-size:11px;color:var(--faint);min-width:96px;white-space:nowrap;font-variant-numeric:tabular-nums}
+select.btn{appearance:none;cursor:pointer}
+@keyframes nodePop{from{transform:scale(.25);opacity:0}}
+@keyframes edgeIn{from{opacity:0}}
+.node.just-appeared .node-core{animation:nodePop .38s cubic-bezier(.2,.8,.2,1)}
+.edge.just-appeared{animation:edgeIn .45s ease}
 main{flex:1;min-height:0;display:flex;gap:14px;padding:0 16px 16px}
 .stage{
   position:relative;flex:1;min-width:0;border:1px solid var(--line);border-radius:14px;overflow:hidden;
   background-color:var(--stage-bg);
-  background-image:linear-gradient(var(--grid) 1px,transparent 1px),linear-gradient(90deg,var(--grid) 1px,transparent 1px);
-  background-size:32px 32px;
+  background-image:radial-gradient(ellipse at 50% 42%,rgba(236,239,244,.035) 0%,transparent 54%),radial-gradient(ellipse at 50% 50%,transparent 58%,rgba(0,0,0,.32) 100%);
 }
 svg#graph{width:100%;height:100%;display:block;cursor:grab;touch-action:none;user-select:none}
 svg#graph.dragging{cursor:grabbing}
 .node{cursor:pointer}
-.node circle,.node polygon{stroke-width:1.5;transition:stroke-width .12s,fill-opacity .12s}
-.type-fact circle{fill:var(--fact-fill);stroke:var(--fact)}
-.type-association polygon{fill:var(--assoc-fill);stroke:var(--assoc)}
-.type-imagination polygon{fill:var(--imag-fill);stroke:var(--imag)}
-.node.selected circle,.node.selected polygon{stroke:var(--selected-stroke);stroke-width:2.2;fill-opacity:.42}
-.node.neighbor circle,.node.neighbor polygon{stroke-width:2}
+.node-core{transform-box:fill-box;transform-origin:center;transition:transform .12s}
+.node-hit{fill:transparent;stroke:none;pointer-events:all}
+.node-glow{fill:url(#factGlow);pointer-events:none}
+.node-shape{fill:var(--fact-fill);stroke:var(--fact);stroke-width:1.5;pointer-events:none;transition:stroke-width .12s,opacity .12s}
+.type-association .node-core,.type-imagination .node-core{transition:transform .16s ease,filter .16s ease}
+.type-association:hover .node-core,.type-imagination:hover .node-core{transform:scale(1.06);filter:drop-shadow(0 0 5px rgba(235,203,139,.45))}
+.type-imagination:hover .node-core{filter:drop-shadow(0 0 5px rgba(180,142,173,.45))}
+.type-association.neighbor .node-core,.type-imagination.neighbor .node-core{filter:drop-shadow(0 0 4px rgba(236,239,244,.28))}
+.type-association.selected .node-core,.type-imagination.selected .node-core{transform:scale(1.1);filter:drop-shadow(0 0 8px rgba(235,203,139,.62))}
+.type-imagination.selected .node-core{filter:drop-shadow(0 0 8px rgba(180,142,173,.62))}
+.node:hover .node-label,.node.neighbor .node-label{fill:var(--text)}
+.node.selected .node-shape{stroke:var(--selected-stroke);stroke-width:2.2;opacity:1 !important}
+.node.neighbor .node-shape{stroke-width:2}
 .node-label{fill:var(--muted);font-size:10px;text-anchor:middle;paint-order:stroke fill;stroke:var(--bg);stroke-width:3px;stroke-linejoin:round;pointer-events:none}
-.node-icon{font-size:10px;text-anchor:middle;dominant-baseline:central;pointer-events:none;user-select:none}
+.type-association .node-label{fill:var(--assoc)}
+.type-imagination .node-label{fill:var(--imag)}
 .node.selected .node-label{fill:var(--text)}
+.node-icon{font-size:22px;text-anchor:middle;dominant-baseline:central;pointer-events:none;user-select:none;transition:opacity .12s}
+.node-icon.fallback{font-size:16px;fill:var(--faint)}
 .node.dim{opacity:.14}
 .node.hidden{display:none}
 .edge{fill:none;stroke-width:1.4;opacity:.55;transition:opacity .12s,stroke-width .12s}
 .edge.kind-supports{stroke:var(--supports)}
 .edge.kind-qualifies{stroke:var(--qualifies);stroke-dasharray:6 4}
 .edge.kind-contradicts{stroke:var(--contradicts);stroke-dasharray:2 4}
+.edge.kind-multi{stroke:var(--selected-stroke);opacity:.88;stroke-width:2.2;stroke-dasharray:none;filter:drop-shadow(0 0 4px rgba(236,239,244,.65))}
 .edge.active{opacity:.95;stroke-width:2.1}
 .edge.dim{opacity:.07}
 .edge.hidden{display:none}
@@ -259,6 +276,7 @@ svg#graph.dragging{cursor:grabbing}
 .legend i{display:inline-block;vertical-align:middle;margin-right:5px}
 .legend .dot{width:9px;height:9px;border-radius:50%}
 .legend .ln{width:16px;height:0;border-top:2px solid}
+.legend .ln.multi{border-color:var(--selected-stroke);box-shadow:0 0 6px rgba(236,239,244,.7)}
 .legend .sep{width:1px;height:12px;background:var(--line)}
 .footer{position:absolute;right:14px;bottom:12px;font-size:10px;color:var(--faint);background:var(--overlay-bg);padding:6px 10px;border-radius:8px;border:1px solid var(--line);max-width:46%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #panel{width:372px;flex:none;border:1px solid var(--line);border-radius:14px;background:var(--panel);overflow:auto;padding:18px}
@@ -308,13 +326,30 @@ svg#graph.dragging{cursor:grabbing}
     <span id="search-count"></span>
   </label>
   <div class="chips" id="type-filters"></div>
+  <div class="playback">
+    <button class="btn" id="play" type="button">▶ 播放</button>
+    <select class="btn" id="speed" title="播放速度" aria-label="播放速度">
+      <option value="1">1×</option>
+      <option value="2">2×</option>
+      <option value="4">4×</option>
+      <option value="8">8×</option>
+    </select>
+    <button class="btn" id="skip" type="button">⏭ 跳过</button>
+    <span class="play-status" id="play-status"></span>
+  </div>
   <button class="btn" id="fit" type="button">适应视图</button>
   <button class="btn active" id="labels" type="button">标签</button>
 </div>
 <main>
   <section class="stage" id="stage">
     <svg id="graph" xmlns="http://www.w3.org/2000/svg">
-      <defs></defs>
+      <defs>
+        <radialGradient id="factGlow">
+          <stop offset="0%" stop-color="#e5e9f0" stop-opacity=".9"></stop>
+          <stop offset="45%" stop-color="#e5e9f0" stop-opacity=".28"></stop>
+          <stop offset="100%" stop-color="#e5e9f0" stop-opacity="0"></stop>
+        </radialGradient>
+      </defs>
       <g id="viewport">
         <g id="edges-layer"></g>
         <g id="nodes-layer"></g>
@@ -328,6 +363,8 @@ svg#graph.dragging{cursor:grabbing}
       <span><i class="ln" style="border-color:var(--supports)"></i>supports</span>
       <span><i class="ln" style="border-color:var(--qualifies);border-top-style:dashed"></i>qualifies</span>
       <span><i class="ln" style="border-color:var(--contradicts);border-top-style:dotted"></i>contradicts</span>
+      <span class="sep"></span>
+      <span><i class="ln multi"></i>多重关系</span>
     </div>
     <div class="footer" id="footer"></div>
   </section>
@@ -369,6 +406,10 @@ svg#graph.dragging{cursor:grabbing}
   const statsEl = document.getElementById("stats");
   const filtersEl = document.getElementById("type-filters");
   const footerEl = document.getElementById("footer");
+  const playBtn = document.getElementById("play");
+  const speedSelect = document.getElementById("speed");
+  const skipBtn = document.getElementById("skip");
+  const playStatus = document.getElementById("play-status");
 
   const state = {
     selected: null,
@@ -381,6 +422,19 @@ svg#graph.dragging{cursor:grabbing}
   let width = 960, height = 640;
   const nodeEls = new Map();
   const edgeEls = [];
+  const edgeItemByKey = new Map();
+  const playback = {
+    active: false,
+    playing: false,
+    events: [],
+    cursor: 0,
+    acc: 0,
+    stepMs: 100,
+    speed: 1,
+    lastDate: "",
+    revealedNodes: null,
+    revealedEdges: null,
+  };
   let dragging = null;
   let pan = null;
 
@@ -397,13 +451,21 @@ svg#graph.dragging{cursor:grabbing}
     return emoji ? emoji + " " + name : name;
   }
   function shortLabel(n) {
-    const text = String(n.topic_name || n.content || "").replace(/\s+/g, " ").trim();
+    const source = n.type === "fact" ? n.content : (n.topic_name || n.content);
+    const text = String(source || "").replace(/\s+/g, " ").trim();
     return text.length > 26 ? text.slice(0, 25) + "…" : text;
   }
+  function displayTitle(n) {
+    const name = String(n.topic_name || "").trim();
+    if (n.type === "fact") return name || shortLabel(n) || "未分类";
+    return topicLabel(n) || shortLabel(n) || "未分类";
+  }
+  function degreeFactor(n) {
+    return clamp((n.degree || 0) / 6, 0, 1);
+  }
   function nodeRadius(n) {
-    const base = n.type === "fact" ? 6.5 : (n.type === "association" ? 8.5 : 7.5);
-    const iconBonus = String(n.topic_emoji || "").trim() ? 4 : 0;
-    return base + iconBonus + Math.min(n.degree, 4) * 1.2;
+    if (n.type === "fact") return 4.5 + 4.5 * degreeFactor(n);
+    return 16;
   }
 
   function placeNodes() {
@@ -444,17 +506,29 @@ svg#graph.dragging{cursor:grabbing}
     maxSpeed: 26,          // cap node velocity (also caps flick speed)
   };
 
+  function nodeIsActive(n) {
+    return !playback.revealedNodes || playback.revealedNodes.has(n.id);
+  }
+  function edgeIsActive(e) {
+    if (playback.revealedNodes && (!playback.revealedNodes.has(e.source) || !playback.revealedNodes.has(e.target))) return false;
+    if (playback.revealedEdges && !playback.revealedEdges.has(e.source + "->" + e.target)) return false;
+    return true;
+  }
+
   function stepPhysics(dt) {
     if (!nodes.length) return;
     const cx = width / 2, cy = height / 2;
-    const active = dragging ? dragging.node : null;
+    const dragged = dragging ? dragging.node : null;
     if (dragging && performance.now() - dragging.lastT > 80) {
       const stale = Math.pow(0.8, dt);
       dragging.vx *= stale; dragging.vy *= stale;
     }
-    for (let i = 0; i < nodes.length; i++) {
-      for (let j = i + 1; j < nodes.length; j++) {
-        const a = nodes[i], b = nodes[j];
+    // During chrono playback only revealed nodes take part in forces, so each
+    // insertion perturbs (repels / pulls) the already-present network.
+    const live = nodes.filter(nodeIsActive);
+    for (let i = 0; i < live.length; i++) {
+      for (let j = i + 1; j < live.length; j++) {
+        const a = live[i], b = live[j];
         let dx = b.x - a.x, dy = b.y - a.y;
         let d2 = dx * dx + dy * dy;
         if (d2 < 1) { dx = (j % 2 ? 1 : -1) * 0.5; dy = (i % 2 ? 1 : -1) * 0.5; d2 = 0.5; }
@@ -465,6 +539,7 @@ svg#graph.dragging{cursor:grabbing}
       }
     }
     for (const e of edges) {
+      if (!edgeIsActive(e)) continue;
       const a = nodeById.get(e.source), b = nodeById.get(e.target);
       if (!a || !b) continue;
       const dx = b.x - a.x, dy = b.y - a.y;
@@ -474,8 +549,8 @@ svg#graph.dragging{cursor:grabbing}
       a.vx += fx; a.vy += fy; b.vx -= fx; b.vy -= fy;
     }
     const damp = Math.pow(PHYS.damping, dt);
-    for (const n of nodes) {
-      if (n === active) {
+    for (const n of live) {
+      if (n === dragged) {
         // While dragged the node is pinned to the pointer; pointer velocity is
         // tracked separately so physics forces do not leak into the release flick.
         n.vx = 0; n.vy = 0;
@@ -495,37 +570,43 @@ svg#graph.dragging{cursor:grabbing}
     nodes.forEach(function (n) { n.vx = 0; n.vy = 0; });
   }
 
-  function makeShape(n) {
-    const el = document.createElementNS(SVG_NS, n.type === "fact" ? "circle" : "polygon");
-    if (n.type === "fact") {
-      el.setAttribute("r", n.r);
-    } else if (n.type === "association") {
-      el.setAttribute("points", "0 " + (-n.r) + " " + n.r + " 0 0 " + n.r + " " + (-n.r) + " 0");
-    } else {
-      el.setAttribute("points", "0 " + (-n.r) + " " + n.r + " " + n.r + " " + (-n.r) + " " + n.r);
-    }
-    return el;
-  }
-
   function buildNode(n) {
     const g = document.createElementNS(SVG_NS, "g");
     g.setAttribute("class", "node type-" + n.type);
     g.dataset.id = n.id;
     const title = document.createElementNS(SVG_NS, "title");
     title.textContent = n.content;
-    const shape = makeShape(n);
+    const core = document.createElementNS(SVG_NS, "g");
+    core.setAttribute("class", "node-core");
+    const hit = document.createElementNS(SVG_NS, "circle");
+    hit.setAttribute("class", "node-hit");
+    hit.setAttribute("r", n.type === "fact" ? Math.max(n.r + 5, 11) : n.r);
+    core.append(hit);
+    if (n.type === "fact") {
+      const t = degreeFactor(n);
+      const glow = document.createElementNS(SVG_NS, "circle");
+      glow.setAttribute("class", "node-glow");
+      glow.setAttribute("r", (n.r * 2.4 + 6).toFixed(2));
+      glow.style.opacity = (0.10 + 0.5 * t).toFixed(3);
+      const shape = document.createElementNS(SVG_NS, "circle");
+      shape.setAttribute("class", "node-shape");
+      shape.setAttribute("r", n.r);
+      shape.style.opacity = (0.35 + 0.65 * t).toFixed(3);
+      core.append(glow, shape);
+    } else {
+      const icon = document.createElementNS(SVG_NS, "text");
+      const emoji = String(n.topic_emoji || "").trim();
+      icon.setAttribute("class", "node-icon" + (emoji ? "" : " fallback"));
+      icon.setAttribute("text-anchor", "middle");
+      icon.setAttribute("dominant-baseline", "central");
+      icon.textContent = emoji || "•";
+      core.append(icon);
+    }
     const label = document.createElementNS(SVG_NS, "text");
     label.setAttribute("class", "node-label");
-    label.setAttribute("y", n.r + 14);
+    label.setAttribute("y", n.type === "fact" ? n.r + 12 : 22);
     label.textContent = shortLabel(n);
-    const icon = document.createElementNS(SVG_NS, "text");
-    icon.setAttribute("class", "node-icon");
-    icon.setAttribute("text-anchor", "middle");
-    icon.setAttribute("dominant-baseline", "central");
-    icon.textContent = String(n.topic_emoji || "").trim();
-    g.append(title, shape);
-    if (icon.textContent) g.append(icon);
-    g.append(label);
+    g.append(title, core, label);
     g.addEventListener("pointerdown", function (event) {
       event.stopPropagation();
       const p = toWorld(event);
@@ -548,15 +629,167 @@ svg#graph.dragging{cursor:grabbing}
     nodesLayer.append(g);
   }
 
-  function buildEdge(e) {
-    const line = document.createElementNS(SVG_NS, "line");
-    const kind = KIND_LABEL[e.kind] ? e.kind : "supports";
-    line.setAttribute("class", "edge kind-" + kind);
-    const title = document.createElementNS(SVG_NS, "title");
-    title.textContent = e.kind;
-    line.append(title);
-    edgeEls.push({ el: line, edge: e });
-    edgesLayer.append(line);
+  function buildEdges() {
+    const groups = new Map();
+    for (const e of edges) {
+      const key = e.source + "->" + e.target;
+      let group = groups.get(key);
+      if (!group) {
+        group = { source: e.source, target: e.target, kinds: [], createdAt: null };
+        groups.set(key, group);
+      }
+      if (group.kinds.indexOf(e.kind) === -1) group.kinds.push(e.kind);
+      if (e.created_at) {
+        const at = eventTime(e.created_at);
+        if (group.createdAt === null || at < eventTime(group.createdAt)) group.createdAt = e.created_at;
+      }
+    }
+    for (const group of groups.values()) {
+      const line = document.createElementNS(SVG_NS, "line");
+      const multi = group.kinds.length > 1;
+      const kind = multi ? "multi" : (KIND_LABEL[group.kinds[0]] ? group.kinds[0] : "supports");
+      line.setAttribute("class", "edge kind-" + kind + (multi ? " multi" : ""));
+      const title = document.createElementNS(SVG_NS, "title");
+      title.textContent = group.kinds.join(" + ");
+      line.append(title);
+      const key = group.source + "->" + group.target;
+      const item = {
+        key: key,
+        el: line,
+        createdAt: group.createdAt,
+        edge: { source: group.source, target: group.target, kind: kind, kinds: group.kinds },
+      };
+      edgeEls.push(item);
+      edgeItemByKey.set(key, item);
+      edgesLayer.append(line);
+    }
+  }
+
+  function eventTime(value) {
+    const t = Date.parse(value || "");
+    return Number.isFinite(t) ? t : 0;
+  }
+
+  function buildTimeline() {
+    const events = [];
+    nodes.forEach(function (n) {
+      events.push({ kind: "node", id: n.id, at: eventTime(n.created_at), date: String(n.created_at || "") });
+    });
+    edgeEls.forEach(function (item) {
+      events.push({ kind: "edge", key: item.key, at: eventTime(item.createdAt), date: String(item.createdAt || "") });
+    });
+    events.sort(function (a, b) {
+      if (a.at !== b.at) return a.at - b.at;
+      if (a.kind !== b.kind) return a.kind === "node" ? -1 : 1;
+      return String(a.id || a.key).localeCompare(String(b.id || b.key));
+    });
+    playback.events = events;
+    // Target ~9s at 1x regardless of graph size; speed and skip handle long graphs.
+    playback.stepMs = events.length ? Math.min(220, Math.max(12, 9000 / events.length)) : 100;
+  }
+
+  function flashAppear(el) {
+    if (!el) return;
+    el.classList.add("just-appeared");
+    setTimeout(function () { el.classList.remove("just-appeared"); }, 460);
+  }
+
+  function formatPlayDate(value) {
+    const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(value || ""));
+    return match ? match[1] + "-" + match[2] + "-" + match[3] : "";
+  }
+
+  function updatePlaybackUi() {
+    if (playback.playing) {
+      playBtn.textContent = "⏸ 暂停";
+    } else if (playback.active) {
+      playBtn.textContent = "▶ 继续";
+    } else {
+      playBtn.textContent = "▶ 播放";
+    }
+    if (playback.active) {
+      const date = formatPlayDate(playback.lastDate);
+      playStatus.textContent = (date ? date + " · " : "") + playback.cursor + " / " + playback.events.length;
+    } else {
+      playStatus.textContent = "";
+    }
+  }
+
+  function nodeHash(n) {
+    let h = 0;
+    const s = String(n.id || "");
+    for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
+    return Math.abs(h);
+  }
+
+  // Inject a newly revealed node just outside an already-present neighbour and
+  // give it a small outward kick, so it visibly springs into the live layout.
+  function introduceNode(n) {
+    if (!n) return;
+    const present = playback.revealedNodes;
+    let anchor = null;
+    for (const e of edges) {
+      let other = null;
+      if (e.source === n.id) other = nodeById.get(e.target);
+      else if (e.target === n.id) other = nodeById.get(e.source);
+      if (other && other.id !== n.id && present.has(other.id)) { anchor = other; break; }
+    }
+    if (anchor) {
+      const angle = ((nodeHash(n) % 360) / 180) * Math.PI;
+      const dist = PHYS.ideal * 1.35;
+      n.x = anchor.x + Math.cos(angle) * dist;
+      n.y = anchor.y + Math.sin(angle) * dist;
+    }
+    const dx = n.x - width / 2, dy = n.y - height / 2;
+    const d = Math.hypot(dx, dy) || 1;
+    n.vx = (dx / d) * 1.8;
+    n.vy = (dy / d) * 1.8;
+  }
+
+  function startPlayback() {
+    if (!playback.events.length) buildTimeline();
+    playback.active = true;
+    playback.playing = true;
+    playback.cursor = 0;
+    playback.acc = 0;
+    playback.lastDate = "";
+    playback.revealedNodes = new Set();
+    playback.revealedEdges = new Set();
+    playback.speed = Number(speedSelect.value) || 1;
+    // Restart from the fresh spiral layout so the graph genuinely grows and
+    // re-settles with every insertion rather than replaying the final layout.
+    placeNodes();
+    nodes.forEach(function (n) { n.vx = 0; n.vy = 0; });
+    applyFilters();
+    updatePlaybackUi();
+  }
+
+  function pausePlayback() {
+    playback.playing = false;
+    updatePlaybackUi();
+  }
+
+  function finishPlayback() {
+    playback.playing = false;
+    playback.active = false;
+    playback.cursor = playback.events.length;
+    playback.acc = 0;
+    playback.lastDate = "";
+    playback.revealedNodes = null;
+    playback.revealedEdges = null;
+    applyFilters();
+    updatePlaybackUi();
+  }
+
+  function togglePlayback() {
+    if (playback.playing) {
+      pausePlayback();
+    } else if (playback.active && playback.cursor < playback.events.length) {
+      playback.playing = true;
+      updatePlaybackUi();
+    } else {
+      startPlayback();
+    }
   }
 
   function renderPositions() {
@@ -628,10 +861,13 @@ svg#graph.dragging{cursor:grabbing}
     const selected = state.selected;
     const focus = state.hovered || selected;
     const neighbors = selected ? neighborIds(selected) : null;
+    const revealedNodes = playback.revealedNodes;
+    const revealedEdges = playback.revealedEdges;
     let visible = 0, matched = 0;
     for (const n of nodes) {
       const el = nodeEls.get(n.id);
-      const show = state.types.has(n.type);
+      const revealed = !revealedNodes || revealedNodes.has(n.id);
+      const show = state.types.has(n.type) && revealed;
       const ok = matches(n, terms);
       if (show) visible++;
       if (show && ok) matched++;
@@ -643,7 +879,9 @@ svg#graph.dragging{cursor:grabbing}
     for (const item of edgeEls) {
       const e = item.edge;
       const s = nodeById.get(e.source), t = nodeById.get(e.target);
-      const show = state.types.has(s.type) && state.types.has(t.type);
+      const revealed = (!revealedEdges || revealedEdges.has(e.source + "->" + e.target)) &&
+        (!revealedNodes || (revealedNodes.has(e.source) && revealedNodes.has(e.target)));
+      const show = state.types.has(s.type) && state.types.has(t.type) && revealed;
       let dim = false, active = false;
       if (terms.length) dim = !(matches(s, terms) || matches(t, terms));
       if (focus) {
@@ -706,7 +944,7 @@ svg#graph.dragging{cursor:grabbing}
       return;
     }
     const n = selected;
-    let html = '<div class="kicker">NODE</div><h2>' + esc(topicLabel(n) || "未分类") + '</h2>';
+    let html = '<div class="kicker">NODE</div><h2>' + esc(displayTitle(n)) + '</h2>';
     html += '<div class="tag-row"><span class="badge ' + esc(n.type) + '">' + esc(TYPE_LABEL[n.type] || n.type) + '</span></div>';
     html += '<div class="content-text">' + esc(n.content) + '</div>';
     html += '<dl class="meta">';
@@ -728,7 +966,7 @@ svg#graph.dragging{cursor:grabbing}
         return '<button class="edge-row" data-goto="' + esc(other.id) + '" type="button">' +
           '<span class="kind kind-' + esc(e.kind) + '">' + esc(e.kind) + '</span> ' + arrow +
           ' <span class="mono">' + esc(other.id.slice(0, 8)) + '</span>' +
-          '<div class="neighbor">' + esc(topicLabel(other) || other.content) + '</div></button>';
+          '<div class="neighbor">' + esc(displayTitle(other)) + '</div></button>';
       }).join("");
     } else {
       html += '<h3>关系 · 0</h3><p>这个节点还没有边。</p>';
@@ -851,16 +1089,12 @@ svg#graph.dragging{cursor:grabbing}
     event.currentTarget.classList.toggle("active", state.showLabels);
   });
   document.getElementById("fit").addEventListener("click", fitView);
-  const lightQuery = window.matchMedia("(prefers-color-scheme: light)");
-  function applyTheme(light) {
-    document.body.classList.toggle("light", light);
-  }
-  applyTheme(lightQuery.matches);
-  if (lightQuery.addEventListener) {
-    lightQuery.addEventListener("change", function (event) { applyTheme(event.matches); });
-  } else if (lightQuery.addListener) {
-    lightQuery.addListener(function (event) { applyTheme(event.matches); });
-  }
+  playBtn.addEventListener("click", togglePlayback);
+  skipBtn.addEventListener("click", finishPlayback);
+  speedSelect.addEventListener("change", function () {
+    playback.speed = Number(speedSelect.value) || 1;
+  });
+  // Fixed dark atlas for now; body.light CSS is kept for a later pass.
   panel.addEventListener("click", function (event) {
     const goto = event.target.closest("[data-goto]");
     if (goto) { selectNode(goto.dataset.goto); return; }
@@ -877,7 +1111,7 @@ svg#graph.dragging{cursor:grabbing}
       placeNodes();
       simulate(600);
       nodes.forEach(buildNode);
-      edges.forEach(buildEdge);
+      buildEdges();
       renderPositions();
     }
     fitView();
@@ -892,7 +1126,7 @@ svg#graph.dragging{cursor:grabbing}
     placeNodes();
     simulate(600);
     nodes.forEach(buildNode);
-    edges.forEach(buildEdge);
+    buildEdges();
     renderPositions();
     fitView();
   }
@@ -902,9 +1136,41 @@ svg#graph.dragging{cursor:grabbing}
   let lastFrame = 0;
   function frame(now) {
     const dt = lastFrame ? Math.min(3, (now - lastFrame) / 16.667) : 1;
+    const realMs = lastFrame ? Math.min(100, now - lastFrame) : 16.667;
     lastFrame = now;
     stepPhysics(dt);
     renderPositions();
+    if (playback.playing) {
+      playback.acc += realMs * playback.speed;
+      const appeared = [];
+      let changed = false;
+      while (playback.cursor < playback.events.length && playback.acc >= playback.stepMs) {
+        const ev = playback.events[playback.cursor++];
+        playback.acc -= playback.stepMs;
+        changed = true;
+        if (ev.kind === "node") {
+          playback.revealedNodes.add(ev.id);
+          introduceNode(nodeById.get(ev.id));
+          appeared.push(nodeEls.get(ev.id));
+        } else {
+          playback.revealedEdges.add(ev.key);
+          const item = edgeItemByKey.get(ev.key);
+          if (item) appeared.push(item.el);
+        }
+        if (ev.date) playback.lastDate = ev.date;
+      }
+      if (playback.cursor >= playback.events.length) {
+        finishPlayback();
+      } else {
+        if (changed) {
+          applyFilters();
+          appeared.forEach(function (el) {
+            if (el && !el.classList.contains("hidden")) flashAppear(el);
+          });
+          updatePlaybackUi();
+        }
+      }
+    }
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);
