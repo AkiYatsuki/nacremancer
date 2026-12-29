@@ -1,0 +1,12 @@
+{
+  "skills": {
+    "genart-ops": {
+      "commit": "d15079fc3345d228f916de98cd7b9e1be68ce5f9",
+      "computedHash": "ee9bc741e2860ede44392e63f8c3bfdc3c9ca565a4ab3ea325602d1ccaa02a12",
+      "skillPath": "skills/genart-ops/SKILL.md",
+      "source": "0xDarkMatter/claude-mods",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}

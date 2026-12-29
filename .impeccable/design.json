@@ -1,0 +1,300 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-29T09:10:00Z",
+  "title": "Design System: Ani Memory Atlas",
+  "extensions": {
+    "colorMeta": {
+      "canvas": {
+        "role": "neutral",
+        "displayName": "Canvas Ink",
+        "canonical": "#1f232b",
+        "tonalRamp": [
+          "#101217",
+          "#171a20",
+          "#1f232b",
+          "#2b303a",
+          "#3b4252",
+          "#5c6678",
+          "#8f9bb0",
+          "#d8dee9"
+        ]
+      },
+      "stage": {
+        "role": "neutral",
+        "displayName": "Stage Ink",
+        "canonical": "#15181e",
+        "tonalRamp": [
+          "#0a0c0f",
+          "#101318",
+          "#15181e",
+          "#20242c",
+          "#333946",
+          "#586274",
+          "#8c97ab",
+          "#cfd6e3"
+        ]
+      },
+      "panel": {
+        "role": "neutral",
+        "displayName": "Panel Slate",
+        "canonical": "#2b303a",
+        "tonalRamp": [
+          "#16181e",
+          "#1f232b",
+          "#2b303a",
+          "#3b4252",
+          "#4c566a",
+          "#6d7a91",
+          "#9aa6ba",
+          "#d8dee9"
+        ]
+      },
+      "text": {
+        "role": "neutral",
+        "displayName": "Text Frost",
+        "canonical": "#eceff4",
+        "tonalRamp": [
+          "#16181e",
+          "#2e3440",
+          "#4c566a",
+          "#6c7a94",
+          "#8f9bb0",
+          "#b8c2d4",
+          "#d8dee9",
+          "#eceff4"
+        ]
+      },
+      "fact": {
+        "role": "secondary",
+        "displayName": "Fact Slate",
+        "canonical": "#9aa3b2",
+        "tonalRamp": [
+          "#1c2027",
+          "#2f3641",
+          "#48505e",
+          "#626c7d",
+          "#7b889e",
+          "#9aa3b2",
+          "#c2c8d3",
+          "#e6e9ef"
+        ]
+      },
+      "association": {
+        "role": "primary",
+        "displayName": "Association Amber",
+        "canonical": "#ebcb8b",
+        "tonalRamp": [
+          "#241f14",
+          "#4a3f26",
+          "#75613a",
+          "#a08451",
+          "#c3a463",
+          "#ebcb8b",
+          "#f4e0b4",
+          "#fbf3df"
+        ]
+      },
+      "imagination": {
+        "role": "tertiary",
+        "displayName": "Imagination Mauve",
+        "canonical": "#b48ead",
+        "tonalRamp": [
+          "#201820",
+          "#3d2b3b",
+          "#5d4159",
+          "#7d5876",
+          "#966f90",
+          "#b48ead",
+          "#d1b8cd",
+          "#eedff0"
+        ]
+      },
+      "supports": {
+        "role": "secondary",
+        "displayName": "Supports Moss",
+        "canonical": "#a3be8c",
+        "tonalRamp": [
+          "#1c2418",
+          "#2f3d26",
+          "#475a38",
+          "#617a4c",
+          "#839f6b",
+          "#a3be8c",
+          "#c8dab8",
+          "#e9f2df"
+        ]
+      },
+      "contradicts": {
+        "role": "secondary",
+        "displayName": "Contradicts Red",
+        "canonical": "#bf616a",
+        "tonalRamp": [
+          "#241416",
+          "#422225",
+          "#6b333a",
+          "#8f464f",
+          "#a8535c",
+          "#bf616a",
+          "#d99aa0",
+          "#f2d6d8"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "App bar title and subtitle only."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Memory content, inspector text, edge rows."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Controls, search, metadata, edge neighbors."
+      },
+      "mono": {
+        "displayName": "Mono",
+        "purpose": "Timestamps, node IDs, schema edge kinds."
+      }
+    },
+    "shadows": [
+      {
+        "name": "hover-card-lift",
+        "value": "0 8px 24px rgba(0,0,0,.35)",
+        "purpose": "Node hover tooltip card only."
+      }
+    ],
+    "motion": [
+      {
+        "name": "ease-out-soft",
+        "value": "cubic-bezier(.2,.8,.2,1)",
+        "purpose": "Panel width/height and node pop-in."
+      },
+      {
+        "name": "micro-transition",
+        "value": ".12s",
+        "purpose": "Control, edge and node state changes."
+      },
+      {
+        "name": "panel-transition",
+        "value": ".2s cubic-bezier(.2,.8,.2,1)",
+        "purpose": "Docked inspector open/close."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "compact",
+        "value": "920px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Control",
+      "kind": "button",
+      "refersTo": "control",
+      "description": "The single flat button spec used by every toolbar and inspector action.",
+      "html": "<button class=\"ds-ctl\" type=\"button\">适应视图</button>",
+      "css": ".ds-ctl{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:28px;padding:0 9px;border:0;border-radius:5px;background:transparent;color:#b8c2d4;font:12px/1 -apple-system,BlinkMacSystemFont,\"Segoe UI\",sans-serif;cursor:pointer;transition:background .12s,color .12s;}.ds-ctl:hover{background:rgba(236,239,244,.06);color:#eceff4;}.ds-ctl:active{background:rgba(236,239,244,.08);color:#eceff4;}.ds-ctl:focus-visible{outline:2px solid #ebcb8b;outline-offset:2px;}.ds-ctl:disabled{opacity:.4;cursor:not-allowed;}"
+    },
+    {
+      "name": "Type Filter",
+      "kind": "chip",
+      "refersTo": "control",
+      "description": "Toggleable node-type filter reusing the flat control spec.",
+      "html": "<button class=\"ds-ctl ds-ctl--on\" type=\"button\" aria-pressed=\"true\"><i class=\"ds-ctl__dot\" style=\"background:#9aa3b2\"></i>事实<span class=\"ds-ctl__count\">25</span></button>",
+      "css": ".ds-ctl{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:28px;padding:0 9px;border:0;border-radius:5px;background:transparent;color:#7b88a1;font:12px/1 -apple-system,BlinkMacSystemFont,\"Segoe UI\",sans-serif;cursor:pointer;}.ds-ctl--on,.ds-ctl[aria-pressed=\"true\"]{background:rgba(236,239,244,.08);color:#eceff4;}.ds-ctl__dot{width:6px;height:6px;border-radius:50%;display:inline-block;}.ds-ctl[aria-pressed=\"false\"] .ds-ctl__dot{opacity:.45;}.ds-ctl__count{color:#7b88a1;font-size:11px;font-variant-numeric:tabular-nums;}.ds-ctl:focus-visible{outline:2px solid #ebcb8b;outline-offset:2px;}"
+    },
+    {
+      "name": "Search Field",
+      "kind": "input",
+      "refersTo": "search",
+      "description": "28px search well with authored SVG magnifier and match counter.",
+      "html": "<label class=\"ds-search\"><svg class=\"ds-search__icon\" viewBox=\"0 0 16 16\" aria-hidden=\"true\"><circle cx=\"7\" cy=\"7\" r=\"4.2\"></circle><path d=\"M10.2 10.2 13.5 13.5\"></path></svg><input class=\"ds-search__input\" type=\"search\" placeholder=\"搜索内容 / topic / keywords\" aria-label=\"搜索记忆\"><span class=\"ds-search__count\">3 / 36 匹配</span></label>",
+      "css": ".ds-search{display:flex;align-items:center;gap:7px;flex:1;min-width:180px;max-width:340px;height:28px;padding:0 8px;border:1px solid transparent;border-radius:5px;background:rgba(236,239,244,.03);}.ds-search:focus-within{border-color:rgba(216,222,233,.32);background:rgba(236,239,244,.06);}.ds-search__icon{flex:none;width:13px;height:13px;color:#7b88a1;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;}.ds-search__input{flex:1;min-width:0;border:0;outline:0;background:transparent;color:#eceff4;font:12px/1.5 -apple-system,BlinkMacSystemFont,\"Segoe UI\",sans-serif;caret-color:#ebcb8b;}.ds-search__input::placeholder{color:#7b88a1;}.ds-search__count{font-size:11px;color:#7b88a1;white-space:nowrap;font-variant-numeric:tabular-nums;}"
+    },
+    {
+      "name": "Hover Card",
+      "kind": "card",
+      "refersTo": "hover-card",
+      "description": "Delayed node tooltip with 6px radius and a single soft shadow.",
+      "html": "<div class=\"ds-hover\"><div class=\"ds-hover__title\">☕ 深夜的咖啡馆</div><div class=\"ds-hover__tag\"><span class=\"ds-badge\">联想</span></div><p class=\"ds-hover__summary\">和朋友聊到很晚，回去的路上一直在想那句没说完的话。</p></div>",
+      "css": ".ds-hover{width:260px;background:#2b303a;color:#eceff4;border:1px solid rgba(216,222,233,.12);border-radius:6px;padding:10px 12px;box-shadow:0 8px 24px rgba(0,0,0,.35);font-family:-apple-system,BlinkMacSystemFont,\"Segoe UI\",sans-serif;}.ds-hover__title{font-size:13px;font-weight:600;line-height:1.35;margin:0 0 6px;}.ds-hover__tag{display:flex;gap:6px;margin:0 0 10px;}.ds-hover__summary{font-size:12px;line-height:1.5;color:#b8c2d4;margin:0;}.ds-badge{display:inline-flex;align-items:center;padding:1px 6px;border-radius:4px;font-size:10px;letter-spacing:.02em;color:#ebcb8b;border:1px solid rgba(235,203,139,.42);}"
+    },
+    {
+      "name": "Detail Panel",
+      "kind": "card",
+      "refersTo": "panel",
+      "description": "Docked 340px right inspector: square corners, left hairline, no shadow.",
+      "html": "<aside class=\"ds-panel\"><div class=\"ds-panel__body\"><button class=\"ds-panel__close\" type=\"button\" aria-label=\"关闭\"><svg viewBox=\"0 0 16 16\" aria-hidden=\"true\"><path d=\"M4 4l8 8M12 4l-8 8\"></path></svg></button><h2 class=\"ds-panel__title\">☕ 深夜的咖啡馆</h2><div class=\"ds-panel__tag\"><span class=\"ds-panel__badge\">联想</span></div><p class=\"ds-panel__content\">和朋友聊到很晚，回去的路上一直在想那句没说完的话。</p><dl class=\"ds-panel__meta\"><dt>置信度</dt><dd>0.72</dd><dt>ID</dt><dd class=\"ds-panel__mono\">a1b2c3d4</dd></dl></div></aside>",
+      "css": ".ds-panel{width:340px;height:100%;background:#2b303a;color:#eceff4;border-left:1px solid rgba(216,222,233,.12);font-family:-apple-system,BlinkMacSystemFont,\"Segoe UI\",sans-serif;}.ds-panel__body{height:100%;overflow:auto;padding:14px 16px 18px;box-sizing:border-box;scrollbar-width:thin;scrollbar-color:rgba(216,222,233,.32) transparent;}.ds-panel__close{float:right;width:26px;height:26px;display:inline-flex;align-items:center;justify-content:center;border:0;background:#2b303a;color:#b8c2d4;border-radius:5px;cursor:pointer;}.ds-panel__close:hover{background:rgba(236,239,244,.06);color:#eceff4;}.ds-panel__close svg{width:12px;height:12px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;}.ds-panel__title{font-size:15px;font-weight:600;line-height:1.35;margin:0 0 8px;}.ds-panel__badge{display:inline-block;padding:1px 6px;border-radius:4px;font-size:10px;letter-spacing:.02em;color:#ebcb8b;border:1px solid rgba(235,203,139,.42);}.ds-panel__content{font-size:14px;line-height:1.58;margin:12px 0 14px;}.ds-panel__meta{display:grid;grid-template-columns:auto 1fr;gap:5px 12px;font-size:12px;margin:0;}.ds-panel__meta dt{color:#7b88a1;}.ds-panel__meta dd{margin:0;color:#b8c2d4;}.ds-panel__mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;}"
+    },
+    {
+      "name": "Relation Row",
+      "kind": "button",
+      "refersTo": "edge-row",
+      "description": "Flat divider-separated relation entry in the inspector.",
+      "html": "<button class=\"ds-edge\" type=\"button\"><span class=\"ds-edge__kind\">supports</span> → <span class=\"ds-edge__id\">9f3a1c20</span><div class=\"ds-edge__neighbor\">☕ 深夜的咖啡馆</div></button>",
+      "css": ".ds-edge{display:block;width:100%;text-align:left;background:transparent;border:0;border-bottom:1px solid rgba(216,222,233,.12);padding:7px 4px;color:#eceff4;cursor:pointer;font:14px/1.5 -apple-system,BlinkMacSystemFont,\"Segoe UI\",sans-serif;}.ds-edge:hover{background:rgba(236,239,244,.06);}.ds-edge:focus-visible{outline:2px solid #ebcb8b;outline-offset:2px;}.ds-edge__kind{font-size:10px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:#a3be8c;}.ds-edge__id{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;}.ds-edge__neighbor{font-size:12px;color:#b8c2d4;margin-top:3px;line-height:1.4;}"
+    },
+    {
+      "name": "Node Badge",
+      "kind": "chip",
+      "refersTo": "badge",
+      "description": "Read-only memory type indicator used in inspector and hover card.",
+      "html": "<span class=\"ds-node-badge ds-node-badge--fact\">事实</span>",
+      "css": ".ds-node-badge{display:inline-flex;align-items:center;padding:1px 6px;border-radius:4px;font-size:10px;letter-spacing:.02em;border:1px solid;}.ds-node-badge--fact{color:#9aa3b2;border-color:rgba(154,163,178,.4);}.ds-node-badge--association{color:#ebcb8b;border-color:rgba(235,203,139,.42);}.ds-node-badge--imagination{color:#b48ead;border-color:rgba(180,142,173,.42);}"
+    }
+  ],
+  "narrative": {
+    "northStar": "静默观测台 (The Quiet Observatory)",
+    "overview": "Memory Atlas 是一张本地打开的数据地图：观众不是来读一篇报道，而是来观察一个持续生长的记忆网络。界面把所有的光都留给图本身——暖灰的事实点、琥珀色的联想、紫色的想象——外围的应用栏与检查器只提供克制的导航与读数。安静是它存在的意义。\n\n视觉世界是一个桌面工具应用壳，而不是网页卡片：单行应用栏、全幅图谱画布、可停靠的右侧检查器。所有控件统一为无边框的 28px 高扁平按钮（`.ctl`），靠背景色阶表达 hover / active / pressed；不再出现胶囊 chip、描边按钮、浮动圆角卡片与重阴影。中文界面里保留 schema 字段（`supports` / `qualifies` / `contradicts`）与时间戳，其余文案一律用产品自己的语言。\n\n明确拒绝：装饰性径向光晕、零偏移 drop-shadow 发光、渐变文字、卡片套卡片、胶囊筛选器、浮动面板阴影、emoji 充当界面图标、双语重复标签、标题上方 kicker。节点内部的主题 emoji 来自数据本身，属于例外。",
+    "keyCharacteristics": [
+      "单行应用栏 + 全幅画布 + 停靠检查器；靠 1px 分隔线而不是浮动卡片划分区域。",
+      "深色单主题，颜色只承担数据编码与选中态职责。",
+      "所有按钮共享同一套 `.ctl` 规范（28px 高、5px 圆角、无边框、背景色阶反馈）。",
+      "圆角克制：控件 5px、hover 卡片 6px、标签 4px，面板与舞台为直角。",
+      "动效只服务于状态变化与时间线播放，且尊重 `prefers-reduced-motion`。"
+    ],
+    "rules": [
+      {
+        "name": "The Chrome Recedes Rule",
+        "body": "画布、应用栏与检查器不得与图谱争夺注意力：默认状态只用中性灰线与低透明度表面，颜色只出现在数据编码与焦点态上。",
+        "section": "colors"
+      },
+      {
+        "name": "The Two-Line Label Rule",
+        "body": "节点标签最多 26 个字符并截断为 `…`；超过一行的内容交给 hover 卡片（4 行 clamp）与检查器，不在画布上堆叠。",
+        "section": "typography"
+      },
+      {
+        "name": "The No Halo Rule",
+        "body": "节点、边与面板不使用任何彩色 glow / drop-shadow；层级由描边、透明度、缩放与底色色阶表达。",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Do 所有按钮使用同一套 `.ctl` 规范，不按位置或功能另造样式。",
+      "Do 用 1px 分隔线与底色色阶区分应用栏、舞台、检查器。",
+      "Do 用语义色区分记忆类型（事实 `#9aa3b2`、联想 `#ebcb8b`、想象 `#b48ead`）与边关系（supports `#a3be8c`、qualifies `#ebcb8b`、contradicts `#bf616a`）。",
+      "Do 用自绘内联 SVG（1.5 描边）绘制界面图标，保持单一描边风格。",
+      "Do 在 `prefers-reduced-motion: reduce` 下把动画与过渡压到 0.001ms。",
+      "Do 保持中文界面文案，仅对 schema 字段（边 kind、ID）使用英文。"
+    ],
+    "donts": [
+      "Don't 添加彩色光晕、径向渐变背景或零偏移 drop-shadow。",
+      "Don't 使用胶囊形（999px）筛选器、描边按钮或浮动圆角面板。",
+      "Don't 在标题上方添加 kicker / eyebrow 文案。",
+      "Don't 用 emoji 或 Unicode 符号（`▶` `⌕` `×`）充当界面图标。",
+      "Don't 重复展示同一信息（如工具栏已有类型筛选时不再放同色图例）。",
+      "Don't 在舞台角落堆放诊断信息（生成时间、数据库路径等）。",
+      "Don't 使用 `body.light` 之类的未接线主题死代码；如需浅色主题须带完整切换入口。"
+    ]
+  },
+  "designMdFingerprint": {
+    "algorithm": "sha256",
+    "normalization": "lf-v1",
+    "digest": "ca30955d17ede5c8f6e72853ba32c0c2793fae02b132988c0bec2135241c21c4"
+  }
+}
