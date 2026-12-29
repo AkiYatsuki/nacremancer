@@ -210,10 +210,6 @@ header{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;
 .kicker{font-size:10px;letter-spacing:.18em;text-transform:uppercase;color:var(--faint)}
 h1{margin:2px 0 0;font-size:22px;font-weight:600;letter-spacing:-0.01em}
 h1 span{color:var(--faint);font-weight:400;font-size:13px;margin-left:8px;letter-spacing:0}
-.stats{display:flex;gap:8px;flex-wrap:wrap}
-.stat{display:flex;align-items:baseline;gap:6px;padding:6px 11px;border:1px solid var(--line);border-radius:999px;background:var(--surface-1);font-size:12px;color:var(--muted)}
-.stat b{color:var(--text);font-weight:600}
-.stat .swatch{width:8px;height:8px;border-radius:50%;display:inline-block}
 .toolbar{display:flex;align-items:center;gap:10px;padding:0 22px 12px;flex-wrap:wrap}
 .search{display:flex;align-items:center;gap:8px;flex:1;min-width:220px;max-width:440px;border:1px solid var(--line);border-radius:10px;padding:7px 10px;background:var(--surface-1)}
 .search:focus-within{border-color:var(--line-strong)}
@@ -330,7 +326,6 @@ svg#graph.dragging{cursor:grabbing}
     <div class="kicker">Ani · Memory v2</div>
     <h1>Memory Atlas <span>两层记忆图谱</span></h1>
   </div>
-  <div class="stats" id="stats"></div>
 </header>
 <div class="toolbar">
   <label class="search">
@@ -412,7 +407,6 @@ svg#graph.dragging{cursor:grabbing}
   const hoverEl = document.getElementById("hover-card");
   const searchInput = document.getElementById("search");
   const searchCount = document.getElementById("search-count");
-  const statsEl = document.getElementById("stats");
   const filtersEl = document.getElementById("type-filters");
   const footerEl = document.getElementById("footer");
   const playBtn = document.getElementById("play");
@@ -994,18 +988,7 @@ svg#graph.dragging{cursor:grabbing}
     }
   }
 
-  function renderStats() {
-    const counts = { fact: 0, association: 0, imagination: 0 };
-    nodes.forEach(function (n) { counts[n.type] = (counts[n.type] || 0) + 1; });
-    const chips = [
-      { label: "事实", value: counts.fact, color: TYPE_COLOR.fact },
-      { label: "联想", value: counts.association, color: TYPE_COLOR.association },
-      { label: "想象", value: counts.imagination, color: TYPE_COLOR.imagination },
-    ];
-    statsEl.innerHTML = chips.map(function (c) {
-      return '<span class="stat"><i class="swatch" style="background:' + c.color + '"></i>' +
-        c.label + ' <b>' + c.value + '</b></span>';
-    }).join("");
+  function renderFooter() {
     footerEl.textContent = "generated " + (graph.generated_at || "").slice(0, 19).replace("T", " ") +
       " · " + (graph.database || "");
   }
@@ -1209,7 +1192,7 @@ svg#graph.dragging{cursor:grabbing}
   }
   window.addEventListener("resize", resize);
 
-  renderStats();
+  renderFooter();
   renderFilters();
   renderPanel();
   resize();
