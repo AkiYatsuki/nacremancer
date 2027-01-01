@@ -30,6 +30,7 @@ __all__ = [
     "ensure_record_after_interaction",
     "inject_relationship_context",
     "relationship_context",
+    "render_person_profile",
     "render_relationship_context",
     "run_session_boundary",
 ]
@@ -125,6 +126,34 @@ def render_relationship_context(
         "past or conversations beyond what is listed."
     )
     return "\n".join(lines)
+
+
+def render_person_profile(
+    profile,
+    record: RelationshipRecord | None,
+    *,
+    display_name: str | None = None,
+    agent_name: str | None = None,
+) -> str:
+    """Render a Person Profile for the stable prompt prefix.
+
+    Free-form Dreaming sections are composed with the structured relationship
+    state from the same Markdown file.  The relationship section body is not
+    rendered separately so the front-matter state cannot be duplicated or
+    contradicted in the prompt.
+    """
+    sections = profile.as_prompt_sections()
+    parts = [f"[Person Profile: {profile.person_id}]"]
+    for heading in ("Understanding", "Accumulated Context", "Interaction Guidance"):
+        content = (sections.get(heading) or "").strip()
+        if content:
+            parts.append(f"## {heading}\n{content}")
+    parts.append(
+        render_relationship_context(
+            record, display_name=display_name, agent_name=agent_name
+        )
+    )
+    return "\n\n".join(parts)
 
 
 def ensure_identity(

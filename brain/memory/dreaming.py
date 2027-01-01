@@ -23,6 +23,7 @@ from persona import current_persona
 
 from .models import DreamState, Node
 from .operations import attach_sources, create_association, revise_association
+from .persons import PersonProfileStore
 from .recall import recall
 from .store import SQLite
 from .topics import list_topics, topic_candidates_block
@@ -44,6 +45,8 @@ _ACTIONS = {
     "create_association",
     "attach_sources",
     "revise_association",
+    "create_person",
+    "update_person",
     "finish",
 }
 
@@ -377,6 +380,7 @@ def execute_action(
     store: SQLite,
     decision: Any,
     state: DreamState | None = None,
+    persons_dir: Path | str | None = None,
 ) -> ActionResult:
     """Execute one dream decision and return a structured result."""
     try:
@@ -446,6 +450,54 @@ def execute_action(
                     "relations": inspected["relations"],
                     "changed": False,
                     "progress": progress,
+                },
+            )
+
+        if action.action == "create_person":
+            person_id = str(arguments.get("person_id") or arguments.get("id") or "")
+            profile_store = PersonProfileStore(
+                persons_dir or current_persona().persons_dir
+            )
+            profile, created = profile_store.create(
+                person_id,
+                subject_kind=str(arguments.get("subject_kind") or "human"),
+                owner_id=current_persona().subject_id,
+            )
+            return ActionResult(
+                action="create_person",
+                status="success",
+                result={
+                    "person_id": profile.person_id,
+                    "created": created,
+                    "changed": created,
+                    "progress": created,
+                },
+            )
+
+        if action.action == "update_person":
+            person_id = str(arguments.get("person_id") or arguments.get("id") or "")
+            section = str(arguments.get("section") or "Understanding")
+            content = str(arguments.get("content") or "")
+            profile_store = PersonProfileStore(
+                persons_dir or current_persona().persons_dir
+            )
+            existing = profile_store.load(person_id)
+            if existing is None:
+                return _error(
+                    action.action,
+                    f"person profile not found: {person_id}; use create_person first",
+                )
+            before_revision = existing.revision
+            updated = profile_store.update_section(person_id, section, content)
+            changed = updated.revision > before_revision
+            return ActionResult(
+                action="update_person",
+                status="success",
+                result={
+                    "person_id": person_id,
+                    "revision": updated.revision,
+                    "changed": changed,
+                    "progress": changed,
                 },
             )
 
@@ -568,6 +620,7 @@ class Dreamer:
         max_new_edges: int = DEFAULT_MAX_NEW_EDGES,
         no_progress_limit: int = DEFAULT_NO_PROGRESS_LIMIT,
         persona: str | None = None,
+        persons_dir: Path | str | None = None,
     ) -> None:
         self.store = store
         self.model = model
@@ -577,6 +630,7 @@ class Dreamer:
         self.max_new_edges = max_new_edges
         self.no_progress_limit = no_progress_limit
         self.persona = persona
+        self.persons_dir = persons_dir
         self.last_context: DreamContext | None = None
 
     def search_nodes(self, query: str, **kwargs: Any) -> list[Node]:
@@ -588,7 +642,9 @@ class Dreamer:
     def execute_action(
         self, decision: Any, state: DreamState | None = None
     ) -> ActionResult:
-        return execute_action(self.store, decision, state)
+        return execute_action(
+            self.store, decision, state, persons_dir=self.persons_dir
+        )
 
     def evaluate_stop(self, state: DreamState) -> bool:
         return evaluate_stop(
@@ -778,6 +834,7 @@ def dream(
     max_new_edges: int = DEFAULT_MAX_NEW_EDGES,
     no_progress_limit: int = DEFAULT_NO_PROGRESS_LIMIT,
     persona: str | None = None,
+    persons_dir: Path | str | None = None,
 ) -> dict[str, Any]:
     return Dreamer(
         store,
@@ -788,6 +845,7 @@ def dream(
         max_new_edges=max_new_edges,
         no_progress_limit=no_progress_limit,
         persona=persona,
+        persons_dir=persons_dir,
     ).dream(seed_ids)
 
 
@@ -799,6 +857,7 @@ def dream_facts(
     batch: int = DEFAULT_SESSION_BATCH_SIZE,
     max_steps: int = DEFAULT_MAX_STEPS,
     limit: int | None = None,
+    persons_dir: Path | str | None = None,
 ) -> list[dict[str, Any]]:
     """Run bounded dream batches over facts written since ``since``.
 
@@ -849,7 +908,13 @@ def dream_facts(
                 len(batches),
                 batch_ids,
             )
-            report = dream(store, batch_ids, model=model, max_steps=max_steps)
+            report = dream(
+                store,
+                batch_ids,
+                model=model,
+                max_steps=max_steps,
+                persons_dir=persons_dir,
+            )
             reports.append(report)
             logger.info(
                 "dream | session | batch %d/%d | done | created=%d edges=%d "

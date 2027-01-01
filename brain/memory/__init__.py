@@ -61,6 +61,7 @@ __all__ = [
     "build_dream_system_prompt",
     "build_dream_model",
     "create_association",
+    "default_db_path",
     "dream",
     "dream_facts",
     "fact_seed_ids",
@@ -78,7 +79,16 @@ __all__ = [
     "topic_candidates_block",
 ]
 
+# Legacy path kept only for callers that still import the constant. The active
+# store is resolved per persona via :func:`default_db_path`.
 DEFAULT_DB_PATH = Path("data") / "memory" / "ani_memory.sqlite3"
+
+
+def default_db_path() -> Path:
+    """The active persona's memory database path."""
+    from persona import current_persona
+
+    return current_persona().memory_db_path
 
 
 class Memory:
@@ -86,11 +96,13 @@ class Memory:
 
     def __init__(
         self,
-        path: str | Path = DEFAULT_DB_PATH,
+        path: str | Path | None = None,
         *,
         clock=datetime.now,
         read_only: bool = False,
     ) -> None:
+        if path is None:
+            path = default_db_path()
         self._store = SQLite(path, read_only=read_only)
         self._clock = clock
 

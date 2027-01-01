@@ -6,18 +6,26 @@ Nacremancer ships generic chat/dream contracts plus a minimal example persona,
 and users provide their own persona as a directory or a single Markdown file.
 
 Resolution order:
-1. ``path`` argument
+1. ``path`` argument (a bare slug like ``ani`` resolves to ``personas/ani``)
 2. ``NACRE_PERSONA`` environment variable
-3. ``personas/local/`` in the repo root (the private/local persona, gitignored)
-4. ``personas/example/`` (shipped skeleton)
+3. ``personas/ani/`` (the private local persona, gitignored)
+4. ``personas/local/`` (legacy slot kept for backwards compatibility)
+5. ``personas/example/`` (shipped skeleton)
 
 Directory contract (all files optional except one core file):
 
-    personas/local/
-      persona.toml      # name = "Nova"; scene = "You are Nova, ..."
+    personas/ani/
+      persona.toml      # name = "Ani"; scene = "You are Ani, ..."
       core.md           # character profile (or persona.md)
-      chat-mode.md      # optional override of prompts/chat-mode.md
-      dream-mode.md     # optional override of prompts/dream-mode.md
+      prompts/
+        chat-mode.md    # optional override of prompts/chat-mode.md
+        dream-mode.md   # optional override of prompts/dream-mode.md
+      memory/
+        memory.sqlite3        # this persona's memory store
+        relationship.sqlite3  # this persona's relationship store
+
+Legacy flat prompt files (``chat-mode.md`` / ``dream-mode.md`` directly in the
+persona directory) are still accepted after ``prompts/``.
 
 Single-file contract: pass a Markdown file directly. Optional frontmatter
 supports ``name`` and ``scene``; otherwise the file stem is the name.
@@ -36,8 +44,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 DEFAULT_PROMPTS_DIR = ROOT / "prompts"
-DEFAULT_PERSONA_DIR = ROOT / "personas" / "local"
-EXAMPLE_PERSONA_DIR = ROOT / "personas" / "example"
+PERSONA_ROOT = ROOT / "personas"
+DEFAULT_PERSONA_DIR = PERSONA_ROOT / "ani"
+LEGACY_LOCAL_PERSONA_DIR = PERSONA_ROOT / "local"
+EXAMPLE_PERSONA_DIR = PERSONA_ROOT / "example"
 PERSONA_ENV = "NACRE_PERSONA"
 
 
@@ -66,6 +76,28 @@ class Persona:
         """The conversation seed card used as ``messages[0]``."""
         parts = [self.core, self.chat_mode]
         return "\n\n".join(part for part in parts if part) + "\n"
+
+    @property
+    def memory_dir(self) -> Path:
+        """Per-persona data directory (``memory/`` inside a persona directory)."""
+        if self.source.is_dir():
+            return self.source / "memory"
+        return self.source.parent / f"{self.source.stem}.memory"
+
+    @property
+    def memory_db_path(self) -> Path:
+        """This persona's memory SQLite database."""
+        return self.memory_dir / "memory.sqlite3"
+
+    @property
+    def relationship_db_path(self) -> Path:
+        """Legacy relationship SQLite database path (pre-person migration)."""
+        return self.memory_dir / "relationship.sqlite3"
+
+    @property
+    def persons_dir(self) -> Path:
+        """This persona's Person Profile Markdown directory."""
+        return self.memory_dir / "persons"
 
 
 def persona_subject_id(name: str) -> str:
@@ -139,8 +171,13 @@ def _load_directory(directory: Path) -> Persona:
     frontmatter, core_body = _split_frontmatter(_read_text(core_path))
     name = str(meta.get("name") or frontmatter.get("name") or directory.name)
     scene = str(meta.get("scene") or frontmatter.get("scene") or "")
-    chat_path = _first_existing(directory, ("chat-mode.md",))
-    dream_path = _first_existing(directory, ("dream-mode.md",))
+    prompts_dir = directory / "prompts"
+    chat_path = _first_existing(
+        prompts_dir, ("chat-mode.md",)
+    ) or _first_existing(directory, ("chat-mode.md",))
+    dream_path = _first_existing(
+        prompts_dir, ("dream-mode.md",)
+    ) or _first_existing(directory, ("dream-mode.md",))
     chat_mode = _read_text(chat_path) if chat_path else _default_contract("chat-mode.md")
     dream_mode = (
         _read_text(dream_path) if dream_path else _default_contract("dream-mode.md")
@@ -194,17 +231,34 @@ def _build_persona(
     )
 
 
+def _resolve_candidate(raw: Path | str) -> Path:
+    """Resolve a path or a bare persona slug (``ani`` -> ``personas/ani``)."""
+    candidate = Path(raw).expanduser()
+    if not candidate.exists() and not candidate.is_absolute():
+        text = str(raw)
+        if "/" not in text and "\\" not in text:
+            slug = PERSONA_ROOT / text
+            if slug.exists():
+                return slug
+        repo_relative = ROOT / candidate
+        if repo_relative.exists():
+            return repo_relative
+    return candidate
+
+
 def resolve_persona_path(path: Path | str | None = None) -> Path:
     if path is not None:
-        resolved = Path(path).expanduser()
+        resolved = _resolve_candidate(path)
     else:
         env_path = os.environ.get(PERSONA_ENV, "").strip()
         if env_path:
-            resolved = Path(env_path).expanduser()
-        elif DEFAULT_PERSONA_DIR.is_dir():
-            resolved = DEFAULT_PERSONA_DIR
+            resolved = _resolve_candidate(env_path)
         else:
             resolved = EXAMPLE_PERSONA_DIR
+            for candidate in (DEFAULT_PERSONA_DIR, LEGACY_LOCAL_PERSONA_DIR, EXAMPLE_PERSONA_DIR):
+                if candidate.exists():
+                    resolved = candidate
+                    break
     if not resolved.exists():
         raise PersonaError(
             f"persona path does not exist: {resolved} (set {PERSONA_ENV} or pass a path)"

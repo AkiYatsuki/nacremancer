@@ -27,7 +27,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from brain.memory import DEFAULT_DB_PATH, SQLite  # noqa: E402
+from brain.memory import SQLite, default_db_path  # noqa: E402
 from brain.memory.dream_client import (  # noqa: E402
     SILICONFLOW_DEFAULT_MODEL,
     OpenAICompatChat,
@@ -280,7 +280,7 @@ def backfill(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--db", default=str(DEFAULT_DB_PATH))
+    parser.add_argument("--db", default=str(default_db_path()))
     parser.add_argument(
         "--backend", choices=("ollama", "siliconflow"), default=DREAM_BACKEND
     )

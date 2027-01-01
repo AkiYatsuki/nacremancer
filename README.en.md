@@ -10,16 +10,19 @@ Requirements: Python 3.14. Dependencies are managed with `uv` (a plain virtualen
 
 ```sh
 uv sync
+source .venv/bin/activate   # puts the Nacremancer command on PATH
 
-# Uses personas/local/ (local private persona) by default; falls back to personas/example/
-uv run python chat.py
-
-# Explicitly select a persona directory or single file
-uv run python chat.py --persona personas/example
+# Run a persona (defaults to personas/ani/; falls back to personas/example/)
+Nacremancer run --persona ani
 
 # Ephemeral session: still reads memory/relationship context, writes no long-term state
-uv run python chat.py --ephemeral
+Nacremancer run --persona ani --ephemeral
+
+# Without activating the venv
+uv run Nacremancer run --persona ani
 ```
+
+`chat.py` remains the low-level debug entrypoint; daily use goes through `Nacremancer run`.
 
 Configure models and providers in `config/models.py`; put secrets in `.env` (gitignored).
 
@@ -35,7 +38,7 @@ Run the interactive wizard and answer a few prompts (name, brief identity, likes
 uv run python scripts/setup_wizard.py
 ```
 
-It writes `persona.toml` + `core.md` into `personas/local/` (the default slot) or `personas/<name>/`, then prints the next command to run.
+It creates a full persona directory under `personas/<name>/`: `persona.toml`, `core.md`, `prompts/` (editable chat/dream contracts), and `memory/` (isolated stores for this persona), then prints the next command to run.
 Non-interactive mode is also available:
 
 ```sh
@@ -45,34 +48,47 @@ uv run python scripts/setup_wizard.py --non-interactive \
 
 ### Multiple Personas
 
-`personas/local/` is just the default private slot. You can keep multiple sibling directories under `personas/` (all gitignored), such as `personas/local/`, `personas/mira/`, and `personas/atlas/`, then select one with `--persona` or `NACRE_PERSONA`:
+Each persona is a sibling directory under `personas/` (all gitignored), such as `personas/ani/`, `personas/mira/`, and `personas/atlas/`. Each owns its identity files, prompts, and memory. Select one with `--persona` (path or bare name) or `NACRE_PERSONA`:
 
 ```sh
-uv run python chat.py --persona personas/mira
+Nacremancer run --persona ani
+Nacremancer run --persona mira
 ```
+
+Memory and relationship databases are isolated per persona under `<persona>/memory/`:
+
+- `<persona>/memory/memory.sqlite3`
+- `<persona>/memory/relationship.sqlite3`
 
 ### Resolution Order
 
-1. CLI `--persona PATH` (or an explicit `persona.load_persona(path)` call)
+1. CLI `--persona PATH` (or an explicit `persona.load_persona(path)` call; a bare name `ani` resolves to `personas/ani`)
 2. Environment variable `NACRE_PERSONA=/path/to/persona`
-3. `personas/local/` inside the repo (local private persona, gitignored)
-4. `personas/example/` (minimal skeleton shipped with the repo)
+3. `personas/ani/` inside the repo (local private persona, gitignored)
+4. `personas/local/` (legacy slot kept for backwards compatibility)
+5. `personas/example/` (minimal skeleton shipped with the repo)
 
 ### Directory Format (Recommended)
 
-Copy `personas/example/` and edit it:
+Copy `personas/example/` and edit it (or use the wizard):
 
 ```sh
-cp -r personas/example personas/local
+cp -r personas/example personas/ani
 ```
 
 ```
-personas/local/
-  persona.toml      # optional: name / scene
-  core.md           # required: character identity and profile (persona.md also accepted)
-  chat-mode.md      # optional: overrides prompts/chat-mode.md (chat output contract)
-  dream-mode.md     # optional: overrides prompts/dream-mode.md (dream cognition contract)
+personas/ani/
+  persona.toml          # optional: name / scene
+  core.md               # required: character identity and profile (persona.md also accepted)
+  prompts/
+    chat-mode.md        # optional: this persona's chat output contract
+    dream-mode.md       # optional: this persona's dream cognition contract
+  memory/
+    memory.sqlite3      # this persona's memory store (created/read at runtime)
+    relationship.sqlite3# this persona's relationship store (created/read at runtime)
 ```
+
+Legacy flat prompt files (`chat-mode.md` / `dream-mode.md` in the persona root) still work, but `prompts/` is preferred.
 
 Example `persona.toml`:
 
@@ -83,7 +99,7 @@ scene = "You are Nova, talking with the user"
 
 - `name` is injected into every engine prompt (terminal speaker prefix, summary, notice, relationship rendering, relationship extraction, dream mode, etc.).
 - If `scene` is omitted it defaults to `You are {name}, talking with the user`.
-- If `chat-mode.md` / `dream-mode.md` are omitted, the generic defaults in `prompts/` are used.
+- If `prompts/chat-mode.md` / `prompts/dream-mode.md` are omitted, the generic defaults in the repo-level `prompts/` are used; persona-specific speaking style belongs in that persona's `prompts/`.
 - Any `{name}` placeholder in persona files or contracts is replaced with the persona's `name`.
 - Relationship owner subject ids are derived from the character name (for example `Nova` → `subj_nova`), so different personas do not share relationship records.
 
@@ -124,9 +140,11 @@ For runtime chat, `messages[0]` is composed of `core.md` + `chat-mode.md`; dream
 
 | Path | Contents |
 | --- | --- |
-| `persona.py` / `prompts/` | Persona loader and generic chat/dream contracts |
+| `cli.py` | User CLI entrypoint (`Nacremancer run ...`) |
+| `chat.py` | Low-level debug entrypoint |
+| `persona.py` / `prompts/` | Persona loader and generic chat/dream default contracts |
 | `personas/example/` | Minimal example persona (public skeleton) |
-| `personas/local/` | Local private persona (gitignored) |
+| `personas/ani/` | Local private persona: profile + `prompts/` + `memory/` (gitignored) |
 | `runtime/`, `session/`, `brain/`, `relationship/`, `voice/` | Runtime, session, memory/dreaming, relationship model, voice |
 | `scripts/` | Evaluation and check scripts (`scripts/check` = import check + doc link check + full pytest) |
 
@@ -136,4 +154,4 @@ For runtime chat, `messages[0]` is composed of `core.md` + `chat-mode.md`; dream
 scripts/check
 ```
 
-Tests use only temporary directories and the example persona; they never read or write `data/` and do not depend on the private `personas/local/` directory.
+Tests use only temporary directories and the example persona; they never read or write any real persona's `memory/` directory and do not depend on the private `personas/ani/` directory.

@@ -103,14 +103,19 @@ def build_opening_seed(
     period: str,
     previous_scene: str | None = None,
     previous_summary: str | None = None,
+    person_profile: str | None = None,
 ) -> str:
-    """Compose the opening seed: persona + runtime event + last-session memory.
+    """Compose the opening seed: persona + profile + event + last-session memory.
 
-    Passing no previous-scene/summary reproduces the original bytes exactly, so
-    a fresh install and the cached prefix are unchanged.
+    Passing no previous-scene/summary/person-profile reproduces the original
+    bytes exactly, so a fresh install and the cached prefix are unchanged.
+    The Person Profile is stable session state and belongs before the volatile
+    runtime event, keeping the prefix cache reusable across turns.
     """
+    profile_block = (person_profile or "").strip()
     seed = (
         persona
+        + (f"\n\n{profile_block}" if profile_block else "")
         + "\n\n[Runtime Event: USER_CONNECTED]\n"
         + f"{format_runtime_time(now, period)}\n"
     )

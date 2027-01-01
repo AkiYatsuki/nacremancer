@@ -10,16 +10,19 @@
 
 ```sh
 uv sync
+source .venv/bin/activate   # 让 Nacremancer 命令进入 PATH
 
-# 默认读取 personas/local/（本地私有角色）；不存在时回退到 personas/example/
-uv run python chat.py
-
-# 显式指定人格目录或单文件
-uv run python chat.py --persona personas/example
+# 运行指定人格（默认读取 personas/ani/；不存在时回退到 personas/example/）
+Nacremancer run --persona ani
 
 # 临时会话：照常读取记忆/关系上下文，但不写任何长期状态
-uv run python chat.py --ephemeral
+Nacremancer run --persona ani --ephemeral
+
+# 不激活 venv 也可以
+uv run Nacremancer run --persona ani
 ```
+
+`chat.py` 保留为底层调试入口，日常使用统一走 `Nacremancer run`。
 
 模型和 provider 在 `config/models.py` 里配置；密钥等放在 `.env`（已被 gitignore）。
 
@@ -35,7 +38,7 @@ uv run python chat.py --ephemeral
 uv run python scripts/setup_wizard.py
 ```
 
-向导会在 `personas/local/`（默认槽位）或 `personas/<name>/` 下生成 `persona.toml` + `core.md`，并打印下一步启动命令。
+向导会在 `personas/<name>/` 下生成完整人格目录：`persona.toml`、`core.md`、`prompts/`（可改的 chat/dream 契约）与 `memory/`（该人格独立的记忆库），并打印下一步启动命令。
 也支持非交互模式：
 
 ```sh
@@ -45,34 +48,47 @@ uv run python scripts/setup_wizard.py --non-interactive \
 
 ### 多个 persona
 
-`personas/local/` 只是默认私有槽位；你可以在 `personas/` 下放多个平级目录（均被 `.gitignore` 忽略），例如 `personas/local/`、`personas/mira/`、`personas/atlas/`，再用 `--persona` 或 `NACRE_PERSONA` 选择：
+每个 persona 都是 `personas/` 下的一个平级目录（均被 `.gitignore` 忽略），各自维护人格文件、prompts 与记忆，例如 `personas/ani/`、`personas/mira/`。用 `--persona`（支持目录路径或直接写名字）或 `NACRE_PERSONA` 选择：
 
 ```sh
-uv run python chat.py --persona personas/mira
+Nacremancer run --persona ani
+Nacremancer run --persona mira
 ```
+
+不同 persona 的 memory / relationship 数据库各自存放在 `<persona>/memory/` 下，互不共享：
+
+- `<persona>/memory/memory.sqlite3`
+- `<persona>/memory/relationship.sqlite3`
 
 ### 解析顺序
 
-1. 命令行 `--persona PATH`（或显式调用 `persona.load_persona(path)`）
+1. 命令行 `--persona PATH`（或显式调用 `persona.load_persona(path)`；裸名字 `ani` 会解析到 `personas/ani`）
 2. 环境变量 `NACRE_PERSONA=/path/to/persona`
-3. 仓库内的 `personas/local/`（本地私有角色，已加入 `.gitignore`）
-4. `personas/example/`（仓库自带最小骨架）
+3. 仓库内的 `personas/ani/`（本地私有角色，已加入 `.gitignore`）
+4. `personas/local/`（旧默认槽位，仅向后兼容）
+5. `personas/example/`（仓库自带最小骨架）
 
 ### 目录格式（推荐）
 
-把 `personas/example/` 复制一份即可：
+把 `personas/example/` 复制一份即可（或用上面的 wizard）：
 
 ```sh
-cp -r personas/example personas/local
+cp -r personas/example personas/ani
 ```
 
 ```
-personas/local/
-  persona.toml      # 可选：name / scene
-  core.md           # 必需：角色身份与性格档案（也接受 persona.md）
-  chat-mode.md      # 可选：覆盖 prompts/chat-mode.md（对话输出契约）
-  dream-mode.md     # 可选：覆盖 prompts/dream-mode.md（做梦认知契约）
+personas/ani/
+  persona.toml          # 可选：name / scene
+  core.md               # 必需：角色身份与性格档案（也接受 persona.md）
+  prompts/
+    chat-mode.md        # 可选：该 persona 专属的对话输出契约
+    dream-mode.md       # 可选：该 persona 专属的做梦认知契约
+  memory/
+    memory.sqlite3      # 该 persona 的记忆库（运行时自动创建/读取）
+    relationship.sqlite3# 该 persona 的关系库（运行时自动创建/读取）
 ```
+
+旧的扁平写法（`chat-mode.md` / `dream-mode.md` 直接放在 persona 根目录）仍然兼容，但优先读取 `prompts/`。
 
 `persona.toml` 示例：
 
@@ -83,7 +99,7 @@ scene = "You are Nova, talking with the user"
 
 - `name` 会被注入所有引擎 prompt（终端说话人前缀、summary、notice、relationship render、relationship extractor、dream mode 等）。
 - `scene` 省略时默认为 `You are {name}, talking with the user`。
-- `chat-mode.md` / `dream-mode.md` 省略时使用 `prompts/` 下的通用默认契约。
+- `prompts/chat-mode.md` / `prompts/dream-mode.md` 省略时使用仓库根 `prompts/` 下的通用默认契约；角色特有的说话方式放在自己的 `prompts/` 里。
 - 任何 persona 文件或契约里的 `{name}` 占位符都会替换为 persona 的 `name`。
 - 关系数据的 owner subject id 由角色名派生（例如 `Nova` → `subj_nova`），不同 persona 的关系记录互不混淆。
 
@@ -124,9 +140,11 @@ scene: You are Nova, talking with the user
 
 | 路径 | 内容 |
 | --- | --- |
-| `persona.py` / `prompts/` | persona 加载器与通用 chat/dream 契约 |
+| `cli.py` | 用户命令行入口 `Nacremancer run ...` |
+| `chat.py` | 底层调试入口 |
+| `persona.py` / `prompts/` | persona 加载器与通用 chat/dream 默认契约 |
 | `personas/example/` | 最小示例 persona（公开骨架） |
-| `personas/local/` | 本地私有 persona（gitignored） |
+| `personas/ani/` | 本地私有 persona：人格文件 + `prompts/` + `memory/`（gitignored） |
 | `runtime/`、`session/`、`brain/`、`relationship/`、`voice/` | 运行时、会话、记忆/做梦、关系模型、语音 |
 | `scripts/` | 评测与检查脚本（`scripts/check` = import 检查 + 文档链接检查 + 全量 pytest） |
 
@@ -136,4 +154,4 @@ scene: You are Nova, talking with the user
 scripts/check
 ```
 
-测试只使用临时目录与示例 persona，不读写 `data/`，也不依赖私有的 `personas/local/` 目录。
+测试只使用临时目录与示例 persona，不读写任何真实 persona 的 `memory/` 目录，也不依赖私有的 `personas/ani/` 目录。

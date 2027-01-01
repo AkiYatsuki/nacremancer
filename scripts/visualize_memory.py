@@ -31,7 +31,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from brain.memory import DEFAULT_DB_PATH  # noqa: E402
+from brain.memory import default_db_path  # noqa: E402
 from brain.memory.topics import infer_topic_emoji, split_topic_label  # noqa: E402
 
 
@@ -1305,7 +1305,7 @@ def make_server(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--db", default=str(DEFAULT_DB_PATH))
+    parser.add_argument("--db", default=str(default_db_path()))
     parser.add_argument(
         "--out",
         default=str(Path("tmp") / "memory_graph.html"),

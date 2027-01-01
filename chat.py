@@ -1,5 +1,7 @@
-"""Companion entrypoint: read a line, run one turn, repeat.
+"""Low-level debug entrypoint for one companion session.
 
+For normal use prefer the installed CLI: ``Nacremancer run --persona ani``.
+This module is kept for direct debugging (``python chat.py``).
 All wiring, turn orchestration and teardown live in ``runtime.companion``;
 this file only owns the terminal loop and process-level lifecycle. On session end
 (EOF or Ctrl-C) it closes the companion and triggers session-end dreaming.

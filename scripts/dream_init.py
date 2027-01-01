@@ -25,7 +25,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from brain.memory import (  # noqa: E402
-    DEFAULT_DB_PATH,
+    default_db_path,
     SQLite,
     dream,
 )
@@ -85,7 +85,7 @@ def run_dream_init(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--db", default=str(DEFAULT_DB_PATH))
+    parser.add_argument("--db", default=str(default_db_path()))
     parser.add_argument("--batch", type=int, default=4, help="facts per dream run")
     parser.add_argument("--max-steps", type=int, default=DEFAULT_MAX_STEPS)
     parser.add_argument("--limit", type=int, default=None, help="max facts to seed")

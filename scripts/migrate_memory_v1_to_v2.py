@@ -36,7 +36,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from brain.memory import DEFAULT_DB_PATH, Node, SQLite  # noqa: E402
+from brain.memory import default_db_path, Node, SQLite  # noqa: E402
 from brain.memory.topics import topic_from_label  # noqa: E402
 
 CONTINUITY_TOPICS = ("session_scene", "session_summary")
@@ -226,7 +226,7 @@ def migrate(db: Path, *, apply: bool, backup: bool = True, dedupe: bool = True) 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--db", default=str(DEFAULT_DB_PATH))
+    parser.add_argument("--db", default=str(default_db_path()))
     parser.add_argument("--apply", action="store_true", help="write the import")
     parser.add_argument(
         "--no-backup", action="store_true", help="skip the backup copy with --apply"

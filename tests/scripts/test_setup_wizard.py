@@ -91,12 +91,16 @@ def test_wizard_non_interactive_creates_persona(tmp_path):
     )
     assert code == 0
     assert (target / "core.md").is_file()
+    assert (target / "prompts" / "chat-mode.md").is_file()
+    assert (target / "prompts" / "dream-mode.md").is_file()
+    assert (target / "memory").is_dir()
     text = (target / "persona.toml").read_text(encoding="utf-8")
     assert 'name = "Nova Test"' in text
     assert "## Likes\n- tea\n- rain\n- books" in (target / "core.md").read_text(
         encoding="utf-8"
     )
     assert any("Created persona 'Nova Test'" in line for line in out)
+    assert any(line.startswith("Next: Nacremancer run --persona ") for line in out)
 
 
 def test_wizard_interactive_uses_defaults(tmp_path, monkeypatch):

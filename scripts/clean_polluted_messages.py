@@ -26,7 +26,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from brain.language.output_guard import CONTEXT_BLOCK_TAGS, strip_context_blocks  # noqa: E402
-from brain.memory import DEFAULT_DB_PATH  # noqa: E402
+from brain.memory import default_db_path  # noqa: E402
 
 _WORKING_STATE_FIELDS = (
     "topic",
@@ -159,7 +159,7 @@ def clean(db: Path, *, apply: bool, backup: bool = True) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--db", default=str(DEFAULT_DB_PATH))
+    parser.add_argument("--db", default=str(default_db_path()))
     parser.add_argument(
         "--apply", action="store_true", help="write changes after backing up"
     )

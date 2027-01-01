@@ -26,7 +26,7 @@ ROOT = Path(__file__).resolve().parent.parent
 # this root is also treated as internal (so this checker works on a temp tree in
 # its own tests); third-party modules resolve to nothing here and are skipped.
 PACKAGES = ("brain", "session", "relationship", "voice", "config")
-ROOT_MODULES = ("chat", "runtime", "debug_log", "timing")
+ROOT_MODULES = ("chat", "cli", "runtime", "debug_log", "timing")
 # ``runtime`` is a package; its top-level module name still resolves internally.
 
 _COMPOUND = tuple(

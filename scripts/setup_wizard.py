@@ -4,10 +4,14 @@ Run from the repo root::
 
     uv run python scripts/setup_wizard.py
 
-It writes ``persona.toml`` + ``core.md`` into the chosen persona directory.
-The directory is gitignored unless it is ``personas/example``. For multiple
-personas, put each in its own directory under ``personas/`` (for example
-``personas/mira``) and select it with ``--persona`` or ``NACRE_PERSONA``.
+The wizard walks through identity, location and profile in four stages and
+creates the full per-persona layout::
+
+    personas/<slug>/
+      persona.toml          # display name + opening scene
+      core.md               # character profile
+      prompts/              # chat-mode.md / dream-mode.md (editable overrides)
+      memory/               # this persona's isolated memory + relationship stores
 
 Non-interactive usage::
 
@@ -20,11 +24,15 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import shutil
 import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+TEMPLATE_PROMPTS_DIR = ROOT / "prompts"
+PROMPT_FILES = ("chat-mode.md", "dream-mode.md")
+TOTAL_STAGES = 4
 
 
 def slugify_name(name: str) -> str:
@@ -73,6 +81,19 @@ def _toml_string(value: str) -> str:
     return json.dumps(value, ensure_ascii=False)
 
 
+def _scaffold_prompts(directory: Path) -> None:
+    """Create prompts/ + memory/ and seed missing prompt overrides."""
+    (directory / "memory").mkdir(parents=True, exist_ok=True)
+    prompts_dir = directory / "prompts"
+    prompts_dir.mkdir(parents=True, exist_ok=True)
+    for filename in PROMPT_FILES:
+        target = prompts_dir / filename
+        source = TEMPLATE_PROMPTS_DIR / filename
+        if target.exists() or not source.is_file():
+            continue
+        shutil.copyfile(source, target)
+
+
 def write_persona(
     directory: Path | str,
     *,
@@ -81,7 +102,7 @@ def write_persona(
     core: str,
     force: bool = False,
 ) -> Path:
-    """Create ``persona.toml`` and ``core.md`` in ``directory``."""
+    """Create the persona files and its prompts/ + memory/ directories."""
     directory = Path(directory)
     core_path = directory / "core.md"
     if core_path.exists() and not force:
@@ -92,6 +113,7 @@ def write_persona(
         encoding="utf-8",
     )
     core_path.write_text(core, encoding="utf-8")
+    _scaffold_prompts(directory)
     return directory
 
 
@@ -101,30 +123,42 @@ def _prompt(label: str, default: str = "", input_fn: Callable[[str], str] = inpu
     return value or default
 
 
+def _stage(print_fn: Callable[[str], None], number: int, title: str) -> None:
+    print_fn(f"\n[{number}/{TOTAL_STAGES}] {title}")
+
+
+def _resolve_path(raw: str) -> Path:
+    path = Path(raw).expanduser()
+    if not path.is_absolute():
+        path = ROOT / path
+    return path
+
+
 def _interactive(
     args: argparse.Namespace,
     *,
     input_fn: Callable[[str], str],
     print_fn: Callable[[str], None],
-) -> tuple[str, Path, str, list[str], list[str], list[str], str]:
+) -> tuple[str, Path, str, str]:
+    _stage(print_fn, 1, "Identity")
     name = args.name or _prompt("Persona name", input_fn=input_fn)
-    if not name:
+    if not name.strip():
         raise ValueError("persona name is required")
+    name = name.strip()
 
-    default_rel = Path("personas") / slugify_name(name)
-    if not (ROOT / "personas" / "local").exists():
-        default_rel = Path("personas") / "local"
-    default_path = str(args.path or default_rel)
+    _stage(print_fn, 2, "Location")
+    default_path = args.path or str(Path("personas") / slugify_name(name))
     raw_path = _prompt("Persona directory", default_path, input_fn=input_fn)
-    path = Path(raw_path).expanduser()
-    if not path.is_absolute():
-        path = ROOT / path
+    path = _resolve_path(raw_path)
 
+    _stage(print_fn, 3, "Scene")
     scene = args.scene or _prompt(
         "Scene description",
         f"You are {name}, talking with the user",
         input_fn=input_fn,
     )
+
+    _stage(print_fn, 4, "Profile")
     identity = args.identity if args.identity is not None else _prompt(
         "Identity / personality (brief, optional)", input_fn=input_fn
     )
@@ -146,12 +180,23 @@ def _interactive(
     )
     print_fn("\n--- core.md preview ---")
     print_fn(core.rstrip())
-    print_fn("-----------------------\n")
+    print_fn("-----------------------")
     if (path / "core.md").exists() and not args.force:
         answer = _prompt("Directory already has a persona; overwrite? (y/N)", input_fn=input_fn)
         if answer.strip().lower() not in ("y", "yes"):
             raise ValueError("cancelled: persona already exists")
-    return name, path, scene, _split_items(likes_raw), _split_items(dislikes_raw), _split_items(background_raw), core
+    return name, path, scene, core
+
+
+def _display_path(path: Path) -> Path | str:
+    try:
+        return path.resolve().relative_to(ROOT.resolve())
+    except ValueError:
+        return path
+
+
+def _next_command(path: Path) -> str:
+    return f"Nacremancer run --persona {_display_path(path)}"
 
 
 def main(
@@ -161,7 +206,7 @@ def main(
     print_fn: Callable[[str], None] = print,
 ) -> int:
     parser = argparse.ArgumentParser(description="Create a Nacremancer persona.")
-    parser.add_argument("--path", help="persona directory (default: personas/local or personas/<name>)")
+    parser.add_argument("--path", help="persona directory (default: personas/<name>)")
     parser.add_argument("--name", help="persona display name")
     parser.add_argument("--scene", help="scene description")
     parser.add_argument("--identity", help="brief identity/personality")
@@ -181,22 +226,19 @@ def main(
             name = (args.name or "").strip()
             if not name:
                 raise ValueError("--name is required with --non-interactive")
-            path = Path(args.path or (Path("personas") / slugify_name(name))).expanduser()
-            if not path.is_absolute():
-                path = ROOT / path
+            path = _resolve_path(
+                args.path or str(Path("personas") / slugify_name(name))
+            )
             scene = args.scene or f"You are {name}, talking with the user"
-            likes = _split_items(args.likes or "")
-            dislikes = _split_items(args.dislikes or "")
-            background = _split_items(args.background or "")
             core = build_core_markdown(
                 name,
                 identity=args.identity or "",
-                likes=likes,
-                dislikes=dislikes,
-                background=background,
+                likes=_split_items(args.likes or ""),
+                dislikes=_split_items(args.dislikes or ""),
+                background=_split_items(args.background or ""),
             )
         else:
-            name, path, scene, likes, dislikes, background, core = _interactive(
+            name, path, scene, core = _interactive(
                 args, input_fn=input_fn, print_fn=print_fn
             )
 
@@ -206,15 +248,11 @@ def main(
         from persona import load_persona
 
         persona = load_persona(path)
-        try:
-            display_path = path.relative_to(ROOT)
-        except ValueError:
-            display_path = path
-        print_fn(f"Created persona {persona.name!r} at {display_path}")
-        if path.resolve() == (ROOT / "personas" / "local").resolve():
-            print_fn("Next: uv run python chat.py")
-        else:
-            print_fn(f"Next: uv run python chat.py --persona {display_path}")
+        display = _display_path(path)
+        print_fn(f"Created persona {persona.name!r} at {display}")
+        print_fn(f"Memory: {display}/memory/ (isolated per persona)")
+        print_fn(f"Prompts: {display}/prompts/ (edit chat-mode.md / dream-mode.md)")
+        print_fn(f"Next: {_next_command(path)}")
         return 0
     except (ValueError, FileExistsError) as exc:
         print_fn(f"Error: {exc}")

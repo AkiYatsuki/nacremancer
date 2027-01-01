@@ -93,3 +93,35 @@ def test_subject_id_is_slugged():
     assert persona_subject_id("Ani") == "subj_ani"
     assert persona_subject_id("Nova Prime") == "subj_nova_prime"
     assert persona_subject_id("  ") == "subj_agent"
+
+
+def test_prompts_subdirectory_and_memory_paths_per_persona(tmp_path):
+    (tmp_path / "persona.toml").write_text('name = "Mira"\n', encoding="utf-8")
+    (tmp_path / "core.md").write_text("# Mira\n", encoding="utf-8")
+    (tmp_path / "chat-mode.md").write_text("legacy root prompt\n", encoding="utf-8")
+    prompts = tmp_path / "prompts"
+    prompts.mkdir()
+    (prompts / "chat-mode.md").write_text("Speak as {name}.\n", encoding="utf-8")
+
+    persona = load_persona(tmp_path)
+
+    assert persona.chat_mode == "Speak as Mira."
+    assert persona.memory_dir == tmp_path / "memory"
+    assert persona.memory_db_path == tmp_path / "memory" / "memory.sqlite3"
+    assert persona.relationship_db_path == tmp_path / "memory" / "relationship.sqlite3"
+
+
+def test_bare_persona_slug_resolves_under_personas(tmp_path, monkeypatch):
+    import persona as persona_module
+
+    (tmp_path / "personas" / "mira").mkdir(parents=True)
+    (tmp_path / "personas" / "mira" / "core.md").write_text(
+        '- You are Mira.\n', encoding="utf-8"
+    )
+    monkeypatch.setattr(persona_module, "PERSONA_ROOT", tmp_path / "personas")
+    clear_cache()
+    try:
+        loaded = persona_module.load_persona("mira")
+        assert loaded.name == "mira"
+    finally:
+        clear_cache()

@@ -1,3 +1,7 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
 [project]
 name = "nacremancer"
 version = "0.1.0"
@@ -8,6 +12,9 @@ dependencies = [
     "socksio>=1.0.0",
 ]
 
+[project.scripts]
+Nacremancer = "cli:main"
+
 [dependency-groups]
 dev = [
     "pytest>=8",
@@ -16,3 +23,9 @@ dev = [
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]
+
+[tool.setuptools]
+py-modules = ["cli", "chat", "persona", "debug_log", "timing"]
+
+[tool.setuptools.packages.find]
+include = ["brain*", "config*", "relationship*", "runtime*", "session*", "voice*"]

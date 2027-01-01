@@ -24,6 +24,7 @@ from fishaudio import FishAudio
 from brain.memory import Memory
 from brain.memory.dream_client import build_dream_model
 from brain.memory.dreaming import dream_facts
+from brain.memory.persons import PersonProfileStore
 from brain.system_one.notice import Context, notice
 from brain.system_one.notice_worker import (
     NOTICE_MAX_WORKERS,
@@ -38,6 +39,7 @@ from relationship.render import (
     ensure_record_after_interaction,
     inject_relationship_context,
     relationship_context,
+    render_person_profile,
     run_session_boundary,
 )
 from runtime.foreground import ForegroundActivity
@@ -64,7 +66,12 @@ def _run_session_dream(db_path, *, since) -> list[dict]:
         getattr(model, "model", "") or type(model).__name__,
         time.perf_counter() - started,
     )
-    return dream_facts(db_path, since=since, model=model)
+    return dream_facts(
+        db_path,
+        since=since,
+        model=model,
+        persons_dir=current_persona().persons_dir,
+    )
 
 
 _FALSE = {"0", "false", "no", "off"}
@@ -299,6 +306,39 @@ def _open_relationship(*, ensure_subjects: bool = True, read_only: bool = False)
     return relationship
 
 
+def _load_person_profile(
+    persons_dir,
+    *,
+    person_id: str,
+    relationship,
+    owner_id: str,
+    agent_name: str,
+):
+    """Load one Person Profile once and render it for the stable prefix."""
+    try:
+        store = PersonProfileStore(persons_dir, read_only=True)
+        profile = store.load(person_id)
+    except Exception:
+        logger.debug("person profile unavailable", exc_info=True)
+        return None, ""
+    if profile is None:
+        return None, ""
+    record = None
+    if relationship is not None:
+        try:
+            record = relationship.get_record(person_id, owner_id)
+        except Exception:
+            logger.debug("person profile relationship unavailable", exc_info=True)
+    try:
+        text = render_person_profile(
+            profile, record, agent_name=agent_name
+        )
+    except Exception:
+        logger.debug("person profile render failed", exc_info=True)
+        return profile, ""
+    return profile, text
+
+
 class Companion:
     """Owns one running companion session: wiring, turns, and teardown."""
 
@@ -318,6 +358,8 @@ class Companion:
         foreground: ForegroundActivity | None = None,
         session_started_at: datetime | None = None,
         dream_runner: Callable[..., list[dict]] | None = None,
+        person_profile: str = "",
+        profile_revision: int = 0,
     ) -> None:
         persona = current_persona()
         self.session = session
@@ -333,6 +375,13 @@ class Companion:
         self.foreground = foreground or ForegroundActivity()
         self.session_started_at = session_started_at
         self.dream_runner = dream_runner
+        # Stable Person Profile injected once into messages[0]. When present,
+        # relationship context is only injected dynamically after a change.
+        self.person_profile = person_profile
+        self.profile_revision = profile_revision
+        self._last_relationship_context: str | None = None
+        if self.person_profile:
+            self._last_relationship_context = self._current_relationship_context()
 
     @classmethod
     def open(cls, *, ephemeral: bool | None = None) -> "Companion":
@@ -353,6 +402,13 @@ class Companion:
         )
 
         previous = continuity.load(memory, with_whom=USER_SUBJECT_ID)
+        profile, profile_text = _load_person_profile(
+            persona.persons_dir,
+            person_id=USER_SUBJECT_ID,
+            relationship=relationship,
+            owner_id=persona.subject_id,
+            agent_name=persona.name,
+        )
         session = Session(
             seed=build_opening_seed(
                 load_persona(),
@@ -360,6 +416,7 @@ class Companion:
                 period=period,
                 previous_scene=previous.scene,
                 previous_summary=previous.summary,
+                person_profile=profile_text,
             ),
             # Continue from where the last session left off, so feel/notice start
             # with the same situation the opening prompt describes.
@@ -415,6 +472,8 @@ class Companion:
             foreground=foreground,
             session_started_at=started_at,
             dream_runner=_run_session_dream,
+            person_profile=profile_text,
+            profile_revision=profile.revision if profile is not None else 0,
         )
         _warmup_chat_model()
         worker.start()
@@ -425,14 +484,16 @@ class Companion:
         print(f"{self.agent_name}:", flush=True)
         self.foreground.interaction_started()
         try:
-            prompt = _with_relationship_context(
-                self.relationship,
-                self.session.messages,
-                target_id=self.target_id,
-                owner_id=self.owner_id,
-                agent_name=self.agent_name,
-            )
-            reply = self.speaker.speak(prompt, self.session.scene().description)
+            messages = self.session.messages
+            if not self.person_profile:
+                messages = _with_relationship_context(
+                    self.relationship,
+                    messages,
+                    target_id=self.target_id,
+                    owner_id=self.owner_id,
+                    agent_name=self.agent_name,
+                )
+            reply = self.speaker.speak(messages, self.session.scene().description)
             self.session.add_assistant(reply)
         finally:
             self.foreground.interaction_finished()
@@ -468,19 +529,24 @@ class Companion:
                     logger.debug("relationship record creation failed", exc_info=True)
 
             print(f"{self.agent_name}:", flush=True)
-            prompt = inject_current_time(
-                _with_relationship_context(
+            messages = _prompt_with_recall(
+                self.memory,
+                self.session.messages,
+                user_input,
+                with_whom=self.target_id,
+            )
+            if self.person_profile:
+                messages = self._with_relationship_delta(messages)
+            else:
+                messages = _with_relationship_context(
                     self.relationship,
-                    _prompt_with_recall(
-                        self.memory,
-                        self.session.messages,
-                        user_input,
-                        with_whom=self.target_id,
-                    ),
+                    messages,
                     target_id=self.target_id,
                     owner_id=self.owner_id,
                     agent_name=self.agent_name,
-                ),
+                )
+            prompt = inject_current_time(
+                messages,
                 now=now,
                 period=period_for(now.hour),
             )
@@ -574,4 +640,62 @@ class Companion:
             len(reports or ()),
             time.perf_counter() - started,
         )
+        self._refresh_person_profile()
         return list(reports or ())
+
+    def _current_relationship_context(self) -> str | None:
+        if self.relationship is None:
+            return None
+        try:
+            return relationship_context(
+                self.relationship,
+                target_id=self.target_id,
+                owner_id=self.owner_id,
+                agent_name=self.agent_name,
+            )
+        except Exception:
+            logger.debug("relationship context render failed", exc_info=True)
+            return None
+
+    def _with_relationship_delta(self, messages: list[dict]) -> list[dict]:
+        """Inject relationship context only when its rendered state changed."""
+        current = self._current_relationship_context()
+        if current is None:
+            return messages
+        if self._last_relationship_context is None:
+            self._last_relationship_context = current
+            return messages
+        if current == self._last_relationship_context:
+            return messages
+        self._last_relationship_context = current
+        return inject_relationship_context(
+            messages, current, agent_name=self.agent_name
+        )
+
+    def _refresh_person_profile(self) -> None:
+        """Refresh the in-memory profile snapshot after Dreaming."""
+        if not self.person_profile:
+            return
+        try:
+            store = PersonProfileStore(current_persona().persons_dir, read_only=True)
+            profile = store.load(self.target_id)
+        except Exception:
+            logger.debug("person profile refresh failed", exc_info=True)
+            return
+        if profile is None or profile.revision <= self.profile_revision:
+            return
+        profile_text = render_person_profile(
+            profile,
+            self.relationship.get_record(self.target_id, self.owner_id)
+            if self.relationship is not None
+            else None,
+            agent_name=self.agent_name,
+        )
+        logger.info(
+            "person profile | refreshed | person=%s revision=%d->%d",
+            self.target_id,
+            self.profile_revision,
+            profile.revision,
+        )
+        self.profile_revision = profile.revision
+        self.person_profile = profile_text

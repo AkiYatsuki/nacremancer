@@ -66,4 +66,6 @@ Available actions:
 - {"action": "create_association", "arguments": {"content": "...", "topic": "🎵 music", "source_ids": ["..."], "confidence": 0.0}}
 - {"action": "attach_sources", "arguments": {"association_id": "...", "source_ids": ["..."], "relation": "supports|qualifies|contradicts"}}
 - {"action": "revise_association", "arguments": {"association_id": "...", "content": "...", "confidence": 0.0}} (content or confidence may be omitted for a confidence/qualification-only update)
+- {"action": "create_person", "arguments": {"person_id": "subj_user", "subject_kind": "human"}} (only when a person has lasting, repeated importance; never for a passing mention)
+- {"action": "update_person", "arguments": {"person_id": "subj_user", "section": "Understanding|Accumulated Context|Interaction Guidance", "content": "..."}} (update only the person affected by the new evidence; relationship values are owned by the relationship state, not this action)
 - {"action": "finish", "arguments": {"reason": "..."}}

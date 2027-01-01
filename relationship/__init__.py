@@ -49,6 +49,7 @@ from relationship.proposal import (
     validate_proposal,
 )
 from relationship.store import Store
+from relationship.profile_store import ProfileStore
 
 __all__ = [
     "ASSESSMENT_STATUSES",
@@ -74,6 +75,8 @@ __all__ = [
     "SubjectiveState",
     "boundary_changes",
     "build_change",
+    "default_db_path",
+    "default_persons_dir",
     "commit_proposal",
     "dormancy_candidates",
     "last_meaningful_activity",
@@ -82,7 +85,23 @@ __all__ = [
     "wake_candidates",
 ]
 
+# Legacy path kept only for callers that still import the constant. The active
+# store is resolved per persona via :func:`default_db_path`.
 DEFAULT_DB_PATH = Path("data") / "relationship" / "ani_relationship.sqlite3"
+
+
+def default_db_path() -> Path:
+    """The legacy relationship database path (kept for migration/scripts)."""
+    from persona import current_persona
+
+    return current_persona().relationship_db_path
+
+
+def default_persons_dir() -> Path:
+    """The active persona's Person Profile directory."""
+    from persona import current_persona
+
+    return current_persona().persons_dir
 
 
 class Relationship:
@@ -90,14 +109,17 @@ class Relationship:
 
     def __init__(
         self,
-        path=DEFAULT_DB_PATH,
+        path=None,
         *,
         clock=datetime.now,
         evidence_exists: Callable[[str], bool] | None = None,
         dormant_after_seconds: float | None = None,
         read_only: bool = False,
     ) -> None:
-        self._store = Store(path, read_only=read_only)
+        if path is None:
+            self._store = ProfileStore(default_persons_dir(), read_only=read_only)
+        else:
+            self._store = Store(path, read_only=read_only)
         self._clock = clock
         self._evidence_exists = evidence_exists
         self._dormancy_config = DormancyConfig(
