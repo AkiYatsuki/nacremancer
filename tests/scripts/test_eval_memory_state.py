@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from scripts.eval_memory_state import CAPABILITIES, SCENARIOS, run_scenario
+from scripts.eval.eval_memory_state import CAPABILITIES, SCENARIOS, run_scenario
 
 
 class _Message:

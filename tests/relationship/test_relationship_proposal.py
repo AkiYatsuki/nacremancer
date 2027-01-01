@@ -9,15 +9,16 @@ from datetime import UTC, datetime
 
 import pytest
 
-from relationship import (
+from nacremancer.relationship import (
     ProposalRejected,
     ProposalResult,
     Relationship,
     normalize_proposal,
 )
-from relationship.models import Subject
-from relationship.proposal import PROPOSAL_FIELDS, RelationshipProposal
-from relationship.store import Store
+from nacremancer.relationship.models import Subject
+from nacremancer.relationship.profile_store import ProfileStore
+from nacremancer.relationship.proposal import PROPOSAL_FIELDS, RelationshipProposal
+from nacremancer.legacy.relationship_store import Store
 
 OWNER = "ani"
 TARGET = "alice"
@@ -32,7 +33,7 @@ def _clock() -> datetime:
 
 @pytest.fixture
 def world(tmp_path):
-    path = tmp_path / "relationship.sqlite3"
+    path = tmp_path / "persons"
     existing = set(EVIDENCE)
     with Relationship(path, clock=_clock, evidence_exists=existing.__contains__) as r:
         r.upsert_subject(Subject(OWNER, "agent"))
@@ -448,7 +449,7 @@ def test_commit_failure_rolls_back_dimension_and_assessment(world, monkeypatch):
     def broken_upsert(self, record_id, assessment):
         raise RuntimeError("simulated write failure")
 
-    monkeypatch.setattr(Store, "upsert_assessment", broken_upsert)
+    monkeypatch.setattr(ProfileStore, "upsert_assessment", broken_upsert)
 
     with pytest.raises(RuntimeError):
         _apply(

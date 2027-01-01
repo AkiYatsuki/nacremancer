@@ -4,27 +4,38 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from relationship import Relationship
-from relationship.models import RelationshipAssessment, Subject
-from scripts.migrate_relationship_to_person import migrate
+from nacremancer.legacy.relationship_store import Store
+from nacremancer.relationship.models import (
+    RelationshipAssessment,
+    RelationshipRecord,
+    Subject,
+    SubjectiveState,
+)
+from scripts.migrate.migrate_relationship_to_person import migrate
 
 
 def _seed_legacy(db):
     now = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
-    with Relationship(db, clock=lambda: now) as rel:
-        rel.upsert_subject(Subject("subj_ani", "agent"))
-        rel.upsert_subject(Subject("subj_user", "human"))
-        record = rel.create_record("subj_ani", "subj_user")
-        rel.save_subjective_state(
-            record.id,
-            record.subjective_state,
-        )
-        rel.apply_proposal(
-            "subj_user",
-            {"dimension_updates": {"affinity": 0.93, "trust": 0.94}},
+    with Store(db) as store:
+        store.upsert_subject(Subject("subj_ani", "agent"))
+        store.upsert_subject(Subject("subj_user", "human"))
+        record = RelationshipRecord(
+            id="rec1",
             owner_id="subj_ani",
+            target_subject_id="subj_user",
+            created_at=now.isoformat(),
+            subjective_state=SubjectiveState(),
+            assessments=[],
+            other_attitude_estimate=None,
+            history=[],
         )
-        rel.upsert_assessment(
+        store.insert_record(record)
+        store.save_subjective_state(
+            record.id,
+            SubjectiveState(affinity=0.93, trust=0.94),
+            now.isoformat(),
+        )
+        store.upsert_assessment(
             record.id,
             RelationshipAssessment(
                 type_id="friend",

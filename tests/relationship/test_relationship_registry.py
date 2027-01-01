@@ -9,8 +9,8 @@ from dataclasses import FrozenInstanceError, replace
 
 import pytest
 
-from relationship.models import ASSESSMENT_STATUSES, RelationshipAssessment
-from relationship.registry import (
+from nacremancer.relationship.models import ASSESSMENT_STATUSES, RelationshipAssessment
+from nacremancer.relationship.registry import (
     ALLOWED_TRANSITIONS,
     BUILTIN_TYPES,
     DORMANCY_TRANSITIONS,

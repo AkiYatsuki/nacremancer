@@ -6,12 +6,12 @@ from datetime import UTC, datetime
 
 import pytest
 
-import persona as persona_module
-from brain.memory.persons import PersonProfileStore
-from persona import clear_cache
-from relationship import Relationship
-from relationship.models import Subject
-from relationship.render import ensure_identity, ensure_record_after_interaction
+import nacremancer.persona as persona_module
+from nacremancer.person_profile import PersonProfileStore
+from nacremancer.persona import clear_cache
+from nacremancer.relationship import Relationship
+from nacremancer.relationship.models import Subject
+from nacremancer.relationship.render import ensure_identity, ensure_record_after_interaction
 
 
 def _mk_persona(tmp_path):

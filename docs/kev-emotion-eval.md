@@ -1,6 +1,6 @@
 # Kev Emotion Evaluation
 
-Tracking model-quality issues in `brain.system_one.feel.analyze`. This is a
+Tracking model-quality issues in `nacremancer.system_one.feel.analyze`. This is a
 **model evaluation** concern, not a data-structure or `SceneContext` concern.
 Do not "fix" these by changing `SceneContext` — they are about what the model
 predicts from an utterance.
@@ -9,7 +9,7 @@ predicts from an utterance.
 
 | field             | value                                                    |
 | ----------------- | -------------------------------------------------------- |
-| model             | `kev:0.8b-mxfp8` (`MODEL` in `brain/system_one/feel.py`) |
+| model             | `kev:0.8b-mxfp8` (`MODEL` in `nacremancer/system_one/feel.py`) |
 | ollama            | 0.40.21                                                  |
 | API               | `ollama.systemone` (`POST /v1/systemone`)                |
 | label space       | `EMOTIONS` keys in `feel.py` (do not invent new labels)  |
@@ -68,7 +68,7 @@ Do not attribute emotion errors to how scene is packaged.
 
 ```python
 from ollama import systemone
-from brain.system_one.feel import EMOTIONS, DELIVERY, MODEL
+from nacremancer.system_one.feel import EMOTIONS, DELIVERY, MODEL
 
 systemone(
     model=MODEL,

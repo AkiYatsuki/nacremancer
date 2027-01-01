@@ -5,7 +5,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from voice.reply import Speaker
+from nacremancer.voice.reply import Speaker
 
 
 class _FakePlayback:
@@ -50,18 +50,18 @@ class SpeakerTest(unittest.TestCase):
         )
         sentences = ["*waves* Hello there.", "*nods*", "••••••••••"]
         with (
-            patch("voice.reply.stream_tokens", return_value=iter(["ignored"])),
-            patch("voice.reply.stream_sentences", return_value=iter(sentences)),
+            patch("nacremancer.voice.reply.stream_tokens", return_value=iter(["ignored"])),
+            patch("nacremancer.voice.reply.stream_sentences", return_value=iter(sentences)),
             patch(
-                "voice.reply.analyze",
+                "nacremancer.voice.reply.analyze",
                 return_value=SimpleNamespace(emotions=["calm"], delivery="soft"),
             ),
             patch(
-                "voice.reply.tag_formatting",
+                "nacremancer.voice.reply.tag_formatting",
                 side_effect=lambda *, feeling, text: f"<tag>{text}",
             ),
             patch(
-                "voice.reply.stream_with_retry",
+                "nacremancer.voice.reply.stream_with_retry",
                 side_effect=fake_stream_with_retry,
             ),
         ):

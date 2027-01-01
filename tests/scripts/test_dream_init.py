@@ -5,8 +5,8 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
-from brain.memory import ChatDreamModel, DreamAction, Memory, SQLite
-from scripts.dream_init import (
+from nacremancer.memory import ChatDreamModel, DreamAction, Memory, SQLite
+from scripts.ops.dream_init import (
     build_dream_model,
     fact_seed_ids,
     run_dream_init,

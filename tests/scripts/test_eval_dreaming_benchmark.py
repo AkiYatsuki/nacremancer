@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 
-from scripts.eval_dreaming_benchmark import (
+from scripts.eval.eval_dreaming_benchmark import (
     CASES,
     ClaudeCliChat,
     OpenAICompatChat,

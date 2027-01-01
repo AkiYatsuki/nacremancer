@@ -35,23 +35,23 @@ add_assistant → notice.submit`。`chat.py` 的 `input()` 循环只是驱动者
 
 ```
 chat.py                               入口：input loop + main()，~40 行
-runtime/__init__.py                   导出 Companion
-runtime/companion.py                  Companion：装配 + 一回合（turn）编排 + 生命周期
-voice/reply.py                        Speaker：LLM 流 → 守卫 → TTS → 播放，一轮回复
-brain/system_one/notice_worker.py     NoticeWorker：后台 notice 队列 + 线程 + 让位 gate
-brain/memory/dreaming.py              Dreamer loop / dream / dream_facts / seed helpers
-brain/memory/dream_client.py          dream 模型 transport + build_dream_model
-session/continuity.py                 会话续接：load / save（scene + summary）
-brain/language/output_guard.py        + GuardedSentence / strip_actions / guard_sentence
-session/session.py                    + turns property
+nacremancer/runtime/__init__.py                   导出 Companion
+nacremancer/runtime/companion.py                  Companion：装配 + 一回合（turn）编排 + 生命周期
+nacremancer/voice/reply.py                        Speaker：LLM 流 → 守卫 → TTS → 播放，一轮回复
+nacremancer/system_one/notice_worker.py     NoticeWorker：后台 notice 队列 + 线程 + 让位 gate
+nacremancer/memory/dreaming.py              Dreamer loop / dream / dream_facts / seed helpers
+nacremancer/memory/dream_client.py          dream 模型 transport + build_dream_model
+nacremancer/session/continuity.py                 会话续接：load / save（scene + summary）
+nacremancer/language/output_guard.py        + GuardedSentence / strip_actions / guard_sentence
+nacremancer/session/session.py                    + turns property
 ──────────────────────── 其他模块不变 ────────────────────────
-voice/playback.py                     PlaybackWorker（单 ffplay，按序）
-voice/fish_audio/…                    stream_with_retry、tag_formatting
-brain/system_one/notice.py            Context / notice() / State
-brain/system_one/feel.py              analyze()
-brain/memory/…                        Memory / inject_recall
-relationship/…                        Relationship / render
-session/opening.py, scene.py, summary.py
+nacremancer/nacremancer/voice/playback.py                     PlaybackWorker（单 ffplay，按序）
+nacremancer/voice/fish_audio/…                    stream_with_retry、tag_formatting
+nacremancer/system_one/notice.py            Context / notice() / State
+nacremancer/system_one/feel.py              analyze()
+nacremancer/memory/…                        Memory / inject_recall
+nacremancer/relationship/…                        Relationship / render
+nacremancer/session/opening.py, scene.py, summary.py
 ```
 
 旧 `runtime.py` demo 已删除；`runtime` 现在是包。
@@ -60,28 +60,28 @@ session/opening.py, scene.py, summary.py
 
 ```mermaid
 flowchart TD
-    chat["chat.py"] --> companion["runtime/companion.py"]
-    companion --> speaker["voice/reply.py"]
-    companion --> worker["brain/system_one/notice_worker.py"]
-    companion --> continuity["session/continuity.py"]
-    companion --> notice["brain/system_one/notice.py"]
-    companion --> memory["brain/memory"]
+    chat["chat.py"] --> companion["nacremancer/runtime/companion.py"]
+    companion --> speaker["nacremancer/voice/reply.py"]
+    companion --> worker["nacremancer/system_one/notice_worker.py"]
+    companion --> continuity["nacremancer/session/continuity.py"]
+    companion --> notice["nacremancer/system_one/notice.py"]
+    companion --> memory["nacremancer/memory"]
     companion --> relationship["relationship"]
-    companion --> opening["session/opening.py"]
-    speaker --> guard["brain/language/output_guard.py"]
-    speaker --> playback["voice/playback.py"]
-    speaker --> feel["brain/system_one/feel.py"]
-    speaker --> tts["voice/fish_audio"]
+    companion --> opening["nacremancer/session/opening.py"]
+    speaker --> guard["nacremancer/language/output_guard.py"]
+    speaker --> playback["nacremancer/nacremancer/voice/playback.py"]
+    speaker --> feel["nacremancer/system_one/feel.py"]
+    speaker --> tts["nacremancer/voice/fish_audio"]
     worker --> notice
     continuity --> memory
-    continuity --> session["session/session.py"]
-    continuity --> summary["session/summary.py"]
+    continuity --> session["nacremancer/session/session.py"]
+    continuity --> summary["nacremancer/session/summary.py"]
 ```
 
 规则：
 
 - `chat.py` 只依赖 `runtime`、`debug_log`、`sys`。
-- `voice/reply.py` 不碰 `Memory` / `Relationship` / `Session`：只收 `messages` + `scene` 描述，返回文本。
+- `nacremancer/voice/reply.py` 不碰 `Memory` / `Relationship` / `Session`：只收 `messages` + `scene` 描述，返回文本。
 - `notice_worker.py` 不碰 `Session` / `Memory` / `Relationship`：只收冻结的 turns，通过注入的
   `run(job, before_lane)` 回调执行。
 - `continuity.py` 是唯一写 `session_scene` / `session_summary` 两个 topic 的地方。
@@ -97,7 +97,7 @@ def companion_loop(companion: Companion) -> None: ...  # input() → companion.t
 def main(argv=None) -> None: ...  # configure_debug → Companion.open → opening/loop → close → dream
 ```
 
-### `runtime/companion.py`
+### `nacremancer/runtime/companion.py`
 
 ```python
 class Companion:
@@ -128,7 +128,7 @@ relationship record，`close()` 不跑 session boundary、不写 `session_scene`
 `dream()` 也直接跳过。
 测试仍按硬规则使用临时路径注入；真实模型手测用这个模式，避免污染 `data/`。
 
-### `voice/reply.py`
+### `nacremancer/voice/reply.py`
 
 ```python
 class Speaker:
@@ -151,7 +151,7 @@ class Speaker:
 - 通知让位通过构造参数接线：`on_generate_start=worker.generation_started`、
   `on_generate_end=worker.generation_finished`。
 
-### `brain/language/output_guard.py`（新增）
+### `nacremancer/language/output_guard.py`（新增）
 
 ```python
 @dataclass(frozen=True)
@@ -164,7 +164,7 @@ def strip_actions(sentence: str) -> str: ...
 def guard_sentence(sentence: str) -> GuardedSentence: ...
 ```
 
-### `brain/system_one/notice_worker.py`
+### `nacremancer/system_one/notice_worker.py`
 
 ```python
 @dataclass(frozen=True)
@@ -190,7 +190,7 @@ class NoticeWorker:
 `run(job, before_lane)`：`before_lane` 在 draining 时跳过 gate，否则 `chat_idle.wait()`。
 worker 线程串行消费，异常只记 debug 不打断循环。关机先 drain，最后一条 turn 必须落盘。
 
-### `session/continuity.py`
+### `nacremancer/session/continuity.py`
 
 ```python
 SESSION_SCENE_TOPIC = "session_scene"
@@ -214,8 +214,8 @@ def save(memory, session: Session, *, with_whom: str) -> None: ...
 
 ## 测试与已知边界
 
-- 新增测试：`tests/session/test_continuity.py`、`tests/brain/test_guard_sentence.py`、
-  `tests/brain/test_notice_worker.py`、`tests/voice/test_reply.py`、
-  `tests/runtime/test_companion.py`（全部使用假 speaker/worker、`tmp_path` store，不碰 `data/`）。
+- 新增测试：`tests/nacremancer/session/test_continuity.py`、`tests/nacremancer/test_guard_sentence.py`、
+  `tests/nacremancer/test_notice_worker.py`、`tests/nacremancer/voice/test_reply.py`、
+  `tests/nacremancer/runtime/test_companion.py`（全部使用假 speaker/worker、`tmp_path` store，不碰 `data/`）。
 - `session.turns` 沿用旧 `_turns()` 语义：第一条真实 user 消息会并入 seed，因此单次往返后
   `turns == 0`，`continuity.save` 在该会话只有一回合时会跳过。这是既有行为，未在本次重构中修改。

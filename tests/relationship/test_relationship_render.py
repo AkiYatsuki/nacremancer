@@ -14,8 +14,8 @@ from datetime import UTC, datetime
 
 import pytest
 
-from relationship import Relationship
-from relationship.render import (
+from nacremancer.relationship import Relationship
+from nacremancer.relationship.render import (
     ensure_identity,
     ensure_record_after_interaction,
     inject_relationship_context,
@@ -40,7 +40,7 @@ def _clock() -> datetime:
 
 @pytest.fixture
 def world(tmp_path):
-    path = tmp_path / "relationship.sqlite3"
+    path = tmp_path / "persons"
     with Relationship(path, clock=_clock, evidence_exists=EVIDENCE.__contains__) as rel:
         yield rel
 
@@ -272,7 +272,7 @@ def test_run_session_boundary_fires_once_and_not_per_message():
 
 
 def test_no_per_message_update_entry_point():
-    import relationship.render as render_module
+    import nacremancer.relationship.render as render_module
 
     for absent in (
         "on_message",

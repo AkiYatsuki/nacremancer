@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from scripts.eval_memory_notice import FRESH_SAMPLES, SAMPLES
+from scripts.eval.eval_memory_notice import FRESH_SAMPLES, SAMPLES
 
 
 def _assert_well_formed(samples: list[dict]) -> None:

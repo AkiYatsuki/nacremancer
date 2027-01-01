@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from persona import clear_cache, load_persona
-from scripts.setup_wizard import (
+from nacremancer.persona import clear_cache, load_persona
+from scripts.setup.setup_wizard import (
     build_core_markdown,
     main,
     slugify_name,
@@ -105,7 +105,7 @@ def test_wizard_non_interactive_creates_persona(tmp_path):
 
 def test_wizard_interactive_uses_defaults(tmp_path, monkeypatch):
     # Pretend local slot is free so the wizard's default path is deterministic.
-    monkeypatch.setattr("scripts.setup_wizard.ROOT", tmp_path)
+    monkeypatch.setattr("scripts.setup.setup_wizard.ROOT", tmp_path)
     answers = iter(
         [
             "Mira",

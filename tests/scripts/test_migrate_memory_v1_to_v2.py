@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from brain.memory import Node, SQLite
-from scripts.migrate_memory_v1_to_v2 import dedupe_entries, migrate
+from nacremancer.memory import Node, SQLite
+from scripts.migrate.migrate_memory_v1_to_v2 import dedupe_entries, migrate
 
 
 def _insert_rows(path: Path, rows: list[tuple]) -> None:

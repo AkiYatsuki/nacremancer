@@ -64,14 +64,14 @@ no-record block into the seed tail: measured at `temperature=0.8`, that made
 narration **worse** (the relationship wording primed a meeting story). The fix
 is the persona seed's `Output format (always)` section — speak only the words
 Ani says, no asterisks, no scene, no invented past — plus a concrete example of
-the acceptable shape. Re-measure with `scripts/eval_fresh_opening.py`, which
+the acceptable shape. Re-measure with `scripts/eval/eval_fresh_opening.py`, which
 builds the real opening prompt via `session.opening.build_opening_seed`.
 
 **Cost**: a changing block re-prefills the carrier turn and everything after it
 once per turn; on the latest assistant turn that tail is the smallest it can be,
 and shared with recall's already-rewritten turn.
 
-**Measure** with `scripts/measure_relationship_prompt_eval.py` (`latest_assistant`
+**Measure** with `scripts/eval/measure_relationship_prompt_eval.py` (`latest_assistant`
 vs `stable_first_assistant` layouts). It builds the prompt through the real
 injector and prints `prompt_eval_count` / `prompt_eval_duration` per turn; a
 reused prefix shows a flat `prompt_eval_duration` while `prompt_eval_count`

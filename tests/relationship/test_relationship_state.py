@@ -8,8 +8,8 @@ import math
 
 import pytest
 
-from relationship.models import SubjectiveState
-from relationship.state import (
+from nacremancer.relationship.models import SubjectiveState
+from nacremancer.relationship.state import (
     DIMENSION_RANGES,
     DIMENSIONS,
     apply_updates,

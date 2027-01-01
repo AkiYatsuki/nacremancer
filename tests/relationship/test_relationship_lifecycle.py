@@ -9,7 +9,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from relationship import (
+from nacremancer.relationship import (
     DEFAULT_DORMANT_AFTER_SECONDS,
     DormancyConfig,
     Relationship,
@@ -18,7 +18,7 @@ from relationship import (
     last_meaningful_activity,
     wake_candidates,
 )
-from relationship.models import (
+from nacremancer.relationship.models import (
     RelationshipAssessment,
     RelationshipChange,
     RelationshipRecord,
@@ -65,7 +65,7 @@ def _status(
 
 @pytest.fixture
 def world(tmp_path):
-    path = tmp_path / "relationship.sqlite3"
+    path = tmp_path / "persons"
     with Relationship(path, clock=lambda: NOW) as relationship:
         relationship.upsert_subject(Subject(OWNER, "agent"))
         relationship.upsert_subject(Subject(TARGET, "human"))
@@ -225,7 +225,7 @@ def test_threshold_is_configurable(world):
 
 def test_constructor_accepts_threshold_override(tmp_path):
     with Relationship(
-        tmp_path / "override.sqlite3", dormant_after_seconds=123
+        tmp_path / "override_persons", dormant_after_seconds=123
     ) as relationship:
         assert relationship.dormancy_config == DormancyConfig(123)
         assert DEFAULT_DORMANT_AFTER_SECONDS == 30 * 24 * 60 * 60

@@ -1,8 +1,0 @@
-- [x] Check why ani isn't recalling with memory with debug, memory write off.
-  - [x] first check how memory system works during runtime.
-- [ ] Internet access
-- [ ] MBTI test(with memories)
-- [ ] Dreaming
-- [ ] Ears
-- [ ] Eyes
-- [ ] Embodyment

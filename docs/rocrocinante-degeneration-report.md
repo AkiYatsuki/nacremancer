@@ -109,7 +109,7 @@ unseeded), consistent with a stochastic tail event whose probability is raised b
 
 ## Recommended fixes (parameters only)
 
-Replace the current production options in `brain/language/llm.py` with a bounded, single-mechanism
+Replace the current production options in `nacremancer/language/llm.py` with a bounded, single-mechanism
 anti-repetition config:
 
 ```python

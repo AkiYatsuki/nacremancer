@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from persona import (
+from nacremancer.persona import (
     DEFAULT_PROMPTS_DIR,
     EXAMPLE_PERSONA_DIR,
     PersonaError,
@@ -112,7 +112,7 @@ def test_prompts_subdirectory_and_memory_paths_per_persona(tmp_path):
 
 
 def test_bare_persona_slug_resolves_under_personas(tmp_path, monkeypatch):
-    import persona as persona_module
+    import nacremancer.persona as persona_module
 
     (tmp_path / "personas" / "mira").mkdir(parents=True)
     (tmp_path / "personas" / "mira" / "core.md").write_text(

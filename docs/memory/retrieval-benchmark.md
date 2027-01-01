@@ -3,14 +3,14 @@
 Recorded for ticket #14, which supersedes the original #9 numbers. Reproduce:
 
 ```sh
-python -m brain.memory.benchmark --embedder hashing   # offline, deterministic (default)
-python -m brain.memory.benchmark --embedder ollama    # real local embedding model
+python -m nacremancer.memory.benchmark --embedder hashing   # offline, deterministic (default)
+python -m nacremancer.memory.benchmark --embedder ollama    # real local embedding model
 ollama pull nomic-embed-text                          # one-time, ~274 MB
 ```
 
 ## Setup
 
-- **40 Ani-specific cases** from `brain/memory/benchmark.py`: 28 English and
+- **40 Ani-specific cases** from `nacremancer/memory/benchmark.py`: 28 English and
   12 Chinese, drawn from realistic Ani conversations (project/tech episodes and
   personal preferences). Each case pairs a durable episode with:
   - a distinctive **keyword** probe (must hit the episode),

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from session.opening import (
+from nacremancer.session.opening import (
     build_opening_seed,
     inject_current_time,
     load_persona,

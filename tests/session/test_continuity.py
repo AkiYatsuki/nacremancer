@@ -5,14 +5,14 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from brain.memory import Memory
-from session.continuity import (
+from nacremancer.memory import Memory
+from nacremancer.session.continuity import (
     SESSION_SCENE_TOPIC,
     SESSION_SUMMARY_TOPIC,
     load,
     save,
 )
-from session.session import Session
+from nacremancer.session.session import Session
 
 
 class ContinuityTest(unittest.TestCase):
@@ -37,7 +37,7 @@ class ContinuityTest(unittest.TestCase):
 
     def test_save_skips_session_without_user_turns(self):
         session = Session("seed", scene_description="A quiet room")
-        with patch("session.continuity.summarize_session") as summarize:
+        with patch("nacremancer.session.continuity.summarize_session") as summarize:
             save(self.memory, session, with_whom="subj_user")
         summarize.assert_not_called()
         self.assertEqual(self.memory.recall("", topic=SESSION_SCENE_TOPIC), [])
@@ -50,7 +50,7 @@ class ContinuityTest(unittest.TestCase):
         session.add_assistant("hi")
         session.add_user("again")
         session.add_assistant("ok")
-        with patch("session.continuity.summarize_session", return_value="We said hi."):
+        with patch("nacremancer.session.continuity.summarize_session", return_value="We said hi."):
             save(self.memory, session, with_whom="subj_user")
 
         previous = load(self.memory, with_whom="subj_user")

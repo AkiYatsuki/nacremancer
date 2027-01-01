@@ -8,7 +8,7 @@ How the engineering skills should consume this repo's domain documentation when 
 - **`GLOSSARY-MAP.md`** at the repo root if it exists: it points at one `GLOSSARY.md` per context. Read each one relevant to the topic.
 - **`docs/adr/`**: read ADRs that touch the area you're about to work in.
 
-当前仓库是 single-context，但 `GLOSSARY.md` 与 `docs/adr/` **尚未建立**。不存在就静默跳过，不要提示缺失或主动创建；等术语/决策真正定下来时，由 `/domain-modeling`（经 `/grill-with-docs`、`/improve-codebase-architecture`）惰性创建。
+当前仓库是 single-context，`GLOSSARY.md` 已在仓库根；`docs/adr/` **尚未建立**。不存在就静默跳过，不要提示缺失或主动创建；等决策真正定下来时，由 `/domain-modeling`（经 `/grill-with-docs`、`/improve-codebase-architecture`）惰性创建。
 
 ## Use the glossary's vocabulary
 

@@ -1,11 +1,11 @@
-"""chat.py process lifecycle tests."""
+"""nacremancer.chat.py process lifecycle tests."""
 
 from __future__ import annotations
 
 import unittest
 from unittest.mock import patch
 
-import chat
+import nacremancer.chat as chat
 
 
 class _FakeCompanion:
@@ -31,9 +31,9 @@ class ChatLifecycleTest(unittest.TestCase):
         events: list[str] = []
         companion = _FakeCompanion(events)
         with (
-            patch("chat.configure_debug", return_value=None),
-            patch("chat.Companion.open", return_value=companion),
-            patch("chat.companion_loop", side_effect=lambda c: events.append("loop")),
+            patch("nacremancer.chat.configure_debug", return_value=None),
+            patch("nacremancer.chat.Companion.open", return_value=companion),
+            patch("nacremancer.chat.companion_loop", side_effect=lambda c: events.append("loop")),
         ):
             chat.main([])
 

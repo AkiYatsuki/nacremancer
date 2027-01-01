@@ -5,7 +5,7 @@ The model call is faked, so these tests are offline and never touch ``data/``.
 
 from __future__ import annotations
 
-from session.summary import (
+from nacremancer.session.summary import (
     build_summary_prompt,
     parse_summary,
     summarize_session,

@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from persona import EXAMPLE_PERSONA_DIR, clear_cache
+from nacremancer.persona import EXAMPLE_PERSONA_DIR, clear_cache
 
 
 @pytest.fixture(autouse=True)

@@ -9,7 +9,7 @@ silent reply never opens a player. Uses a fake player, so it never spawns ffplay
 import threading
 import unittest
 
-from voice.playback import PlaybackWorker
+from nacremancer.voice.playback import PlaybackWorker
 
 
 class _FakePlayer:

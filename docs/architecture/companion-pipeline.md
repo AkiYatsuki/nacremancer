@@ -2,8 +2,8 @@
 
 How one turn flows through the runtime, who owns each thread, the measurements
 that shaped it, and the seams left open for later work. Read this before changing
-`runtime/companion.py`, `voice/reply.py`, `voice/playback.py`,
-`brain/system_one/notice.py`, or `brain/system_one/notice_worker.py`.
+`nacremancer/runtime/companion.py`, `nacremancer/voice/reply.py`, `nacremancer/nacremancer/voice/playback.py`,
+`nacremancer/system_one/notice.py`, or `nacremancer/system_one/notice_worker.py`.
 
 ## The turn invariant
 
@@ -47,18 +47,18 @@ State safety:
 Full map and interface contract: `docs/architecture/companion-module-map.md`.
 
 - `chat.py` — terminal loop + `main()` only.
-- `runtime/companion.py` — `Companion` (composition root, turn orchestration, teardown).
-- `voice/reply.py` — `Speaker` (LLM stream → guard → TTS → playback; `_tts_lock`, resume loop).
-- `brain/system_one/notice_worker.py` — `NoticeWorker` (queue, thread, `chat_idle` gate, drain).
-- `session/continuity.py` — session continuity load/save.
-- `voice/playback.py` — `PlaybackWorker` (single player, ordered turns, lazy open).
-- `brain/system_one/notice.py` — `Context.from_turns`, `notice(max_workers, before_lane)`.
-- `session/session.py` — the `RLock`, `turns` property.
-- `brain/memory/store.py`, `relationship/store.py` — cross-thread connection.
+- `nacremancer/runtime/companion.py` — `Companion` (composition root, turn orchestration, teardown).
+- `nacremancer/voice/reply.py` — `Speaker` (LLM stream → guard → TTS → playback; `_tts_lock`, resume loop).
+- `nacremancer/system_one/notice_worker.py` — `NoticeWorker` (queue, thread, `chat_idle` gate, drain).
+- `nacremancer/session/continuity.py` — session continuity load/save.
+- `nacremancer/nacremancer/voice/playback.py` — `PlaybackWorker` (single player, ordered turns, lazy open).
+- `nacremancer/system_one/notice.py` — `Context.from_turns`, `notice(max_workers, before_lane)`.
+- `nacremancer/session/session.py` — the `RLock`, `turns` property.
+- `nacremancer/memory/store.py`, `nacremancer/legacy/relationship_store.py` — cross-thread connection.
 
 ## Measured facts (2026-12-08, `my-rocinante`)
 
-The reply and notice's memory/session/relationship all hit **one** model
+The reply and notice's memory/nacremancer/session/relationship all hit **one** model
 (`my-rocinante`); only the memory score gate and `analyze` use `kev:0.8b-mxfp8`.
 The server has `OLLAMA_NUM_PARALLEL=2`.
 
@@ -110,7 +110,7 @@ single-sample numbers noisy — trust the per-turn scaling in a real log.)
 Prompt size is also close to the ceiling: turn 10 reached 3594 of `num_ctx=4096`,
 so a few more turns without a trim would truncate context. Trimming is the only
 remaining prefix breaker (it drops messages from the front; the amortized
-high-water policy in `session/history.py` keeps that rare).
+high-water policy in `nacremancer/session/history.py` keeps that rare).
 
 ## Seams left open
 
@@ -127,7 +127,7 @@ high-water policy in `session/history.py` keeps that rare).
    (`_notice_draining`) so the last turns still persist. Scene/memory therefore
    _lag_, never corrupt.
 5. **Session continuity** writes the last scene + summary to memory topics; see
-   `session/summary.py` and `session/opening.py`.
+   `nacremancer/session/summary.py` and `nacremancer/session/opening.py`.
 
 ## Gotchas
 

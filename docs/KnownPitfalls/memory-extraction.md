@@ -1,6 +1,6 @@
 # Memory Extraction: Self-contained Facts & Entity Attribution
 
-Probe: `scripts/eval_memory_state.py --scenario history_disambiguation`
+Probe: `scripts/eval/eval_memory_state.py --scenario history_disambiguation`
 (model `my-rocinante`).
 
 ## Observation
@@ -36,7 +36,7 @@ exists, and does not force every fact to carry a named person.
 
 ## Benchmark coverage
 
-`scripts/eval_memory_state.py`:
+`scripts/eval/eval_memory_state.py`:
 
 | Scenario                     | Input                                          | Expected                                  |
 | ---------------------------- | ---------------------------------------------- | ----------------------------------------- |

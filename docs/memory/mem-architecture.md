@@ -914,7 +914,7 @@ Keep persistent Memory data in the project-level data directory:
 
 Memory implementation belongs under:
 
-`brain/memory/`
+`nacremancer/memory/`
 
 The database is runtime data, not source code.
 

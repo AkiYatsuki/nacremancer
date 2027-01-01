@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 from unittest.mock import patch
 
-import cli
+import nacremancer.cli as cli
 
 
 class _FakeCompanion:
@@ -38,9 +38,9 @@ def test_run_command_selects_persona_and_runs_lifecycle():
 
     with (
         patch.dict(os.environ, {}, clear=True),
-        patch("cli.configure_debug", return_value=None),
-        patch("cli.Companion.open", side_effect=fake_open),
-        patch("cli.companion_loop", side_effect=lambda c: events.append("loop")),
+        patch("nacremancer.cli.configure_debug", return_value=None),
+        patch("nacremancer.cli.Companion.open", side_effect=fake_open),
+        patch("nacremancer.cli.companion_loop", side_effect=lambda c: events.append("loop")),
     ):
         code = cli.main(["run", "--persona", "ani"])
 
@@ -58,9 +58,9 @@ def test_run_command_supports_ephemeral_flag():
         return _FakeCompanion(events, ephemeral)
 
     with (
-        patch("cli.configure_debug", return_value=None),
-        patch("cli.Companion.open", side_effect=fake_open),
-        patch("cli.companion_loop", side_effect=lambda c: events.append("loop")),
+        patch("nacremancer.cli.configure_debug", return_value=None),
+        patch("nacremancer.cli.Companion.open", side_effect=fake_open),
+        patch("nacremancer.cli.companion_loop", side_effect=lambda c: events.append("loop")),
     ):
         assert cli.main(["run", "--ephemeral"]) == 0
 

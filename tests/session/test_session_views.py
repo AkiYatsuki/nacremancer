@@ -7,7 +7,7 @@ in-memory checks, so no real store under ``data/`` is ever touched.
 
 import unittest
 
-from session.session import Session
+from nacremancer.session.session import Session
 
 
 class TestWindowVsTranscript(unittest.TestCase):

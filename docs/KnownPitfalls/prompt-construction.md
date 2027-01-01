@@ -60,7 +60,7 @@ Do not hand-build `[seed, *slice]` without that alignment.
 
 ## 6. `scene` for `feel.analyze` is a scene description, not history
 
-`brain.system_one.feel.analyze(scene, utterance)` sends:
+`nacremancer.system_one.feel.analyze(scene, utterance)` sends:
 
 ```python
 state={"scene": scene, "context": {}, "current utterance": utterance}

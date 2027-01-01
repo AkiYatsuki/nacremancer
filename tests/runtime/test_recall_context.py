@@ -2,8 +2,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from brain.memory import Memory
-from runtime.recall_context import (
+from nacremancer.memory import Memory
+from nacremancer.runtime.recall_context import (
     build_recalled_context,
     estimate_tokens,
     inject_recall,

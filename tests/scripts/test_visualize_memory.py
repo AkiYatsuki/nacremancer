@@ -9,8 +9,8 @@ import threading
 import urllib.request
 from pathlib import Path
 
-from brain.memory import Edge, Node, SQLite, Topic
-from scripts.visualize_memory import (
+from nacremancer.memory import Edge, Node, SQLite, Topic
+from scripts.visualize.visualize_memory import (
     collect_graph,
     make_server,
     render_html,

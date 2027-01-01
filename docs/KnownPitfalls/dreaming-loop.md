@@ -1,7 +1,7 @@
 # Dreaming model capability
 
-Hard-won facts about the Dream action loop (`brain/memory/dreaming.py`,
-`scripts/dream_init.py`). Measured 2026-12-23; full data in
+Hard-won facts about the Dream action loop (`nacremancer/memory/dreaming.py`,
+`scripts/ops/dream_init.py`). Measured 2026-12-23; full data in
 `docs/rocrocinante-dream-loop-report.md`.
 
 ## 1. Dreaming needs a reasoning model; Ani Chat keeps `my-rocinante`
@@ -22,7 +22,7 @@ Fixed Batch A (408 exam / physics→CS seed, same prompt, budget, schema):
 | UUID hallucination       | 0 (only seed ids used)                      | 0                            |
 | Proactive `finish`       | 0/2 (all `no_progress`)                     | 2/2                          |
 
-Route: `config/models.py` `DREAM_BACKEND = "siliconflow"`, `DREAM_LLM =
+Route: `nacremancer/config.py` `DREAM_BACKEND = "siliconflow"`, `DREAM_LLM =
 "deepseek-ai/DeepSeek-V4.1-Flash"`, `LLM = "my-rocinante"` unchanged.
 `Dreamer(model=...)` keeps the model injectable. Chat and Dream share the active
 persona core, its dream contract (`prompts/dream-mode.md` or persona override),

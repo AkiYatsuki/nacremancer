@@ -25,9 +25,8 @@ ROOT = Path(__file__).resolve().parent.parent
 # Top-level packages / modules we own. Anything that resolves to a file under
 # this root is also treated as internal (so this checker works on a temp tree in
 # its own tests); third-party modules resolve to nothing here and are skipped.
-PACKAGES = ("brain", "session", "relationship", "voice", "config")
-ROOT_MODULES = ("chat", "cli", "runtime", "debug_log", "timing")
-# ``runtime`` is a package; its top-level module name still resolves internally.
+PACKAGES = ("nacremancer",)
+ROOT_MODULES = ("chat", "cli")
 
 _COMPOUND = tuple(
     kind

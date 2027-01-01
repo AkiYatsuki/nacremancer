@@ -24,7 +24,7 @@ uv run Nacremancer run --persona ani
 
 `chat.py` 保留为底层调试入口，日常使用统一走 `Nacremancer run`。
 
-模型和 provider 在 `config/models.py` 里配置；密钥等放在 `.env`（已被 gitignore）。
+模型和 provider 在 `nacremancer/config.py` 里配置；密钥等放在 `.env`（已被 gitignore）。
 
 ## 提供你自己的 persona
 
@@ -35,14 +35,14 @@ uv run Nacremancer run --persona ani
 运行交互式向导，按提示填写角色名、简介、喜好等字段：
 
 ```sh
-uv run python scripts/setup_wizard.py
+uv run python scripts/setup/setup_wizard.py
 ```
 
 向导会在 `personas/<name>/` 下生成完整人格目录：`persona.toml`、`core.md`、`prompts/`（可改的 chat/dream 契约）与 `memory/`（该人格独立的记忆库），并打印下一步启动命令。
 也支持非交互模式：
 
 ```sh
-uv run python scripts/setup_wizard.py --non-interactive \
+uv run python scripts/setup/setup_wizard.py --non-interactive \
   --name Mira --path personas/mira --identity "24, curious and calm."
 ```
 
@@ -140,13 +140,12 @@ scene: You are Nova, talking with the user
 
 | 路径 | 内容 |
 | --- | --- |
-| `cli.py` | 用户命令行入口 `Nacremancer run ...` |
-| `chat.py` | 底层调试入口 |
-| `persona.py` / `prompts/` | persona 加载器与通用 chat/dream 默认契约 |
+| `nacremancer/` | 全部运行时代码（唯一 import root）：`runtime/`、`session/`、`memory/`、`system_one/`、`language/`、`relationship/`、`voice/`、`person_profile.py`、`config.py`、`persona.py`、`cli.py`、`chat.py` |
+| `cli.py` / `chat.py` | 根目录薄入口（实现分别在 `nacremancer/cli.py`、`nacremancer/chat.py`） |
+| `prompts/` | 通用 chat/dream 默认契约 + 抽取规则 |
 | `personas/example/` | 最小示例 persona（公开骨架） |
 | `personas/ani/` | 本地私有 persona：人格文件 + `prompts/` + `memory/`（gitignored） |
-| `runtime/`、`session/`、`brain/`、`relationship/`、`voice/` | 运行时、会话、记忆/做梦、关系模型、语音 |
-| `scripts/` | 评测与检查脚本（`scripts/check` = import 检查 + 文档链接检查 + 全量 pytest） |
+| `scripts/` | 评测/迁移/可视化/初始化脚本（`scripts/check` = import 检查 + 文档链接检查 + 全量 pytest） |
 
 ## 测试
 

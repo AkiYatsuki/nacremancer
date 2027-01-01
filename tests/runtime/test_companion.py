@@ -7,9 +7,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
 
-from brain.memory import Memory, SQLite, remember_node
-from brain.system_one.notice_worker import NoticeJob
-from runtime.companion import (
+from nacremancer.memory import Memory, SQLite, remember_node
+from nacremancer.system_one.notice_worker import NoticeJob
+from nacremancer.runtime.companion import (
     Companion,
     _open_memory,
     _open_relationship,
@@ -17,7 +17,7 @@ from runtime.companion import (
     ephemeral_session_enabled,
     make_notice_runner,
 )
-from session.session import Session
+from nacremancer.session.session import Session
 
 
 class _FakeSpeaker:
@@ -223,7 +223,7 @@ class CompanionTest(unittest.TestCase):
                 companion.turn("hello")
                 companion.turn("hello again")
                 with patch(
-                    "session.continuity.summarize_session",
+                    "nacremancer.session.continuity.summarize_session",
                     return_value="We greeted each other.",
                 ):
                     companion.close()
@@ -237,8 +237,8 @@ class CompanionTest(unittest.TestCase):
 
     def test_open_helpers_use_read_only_stores_in_ephemeral(self):
         with (
-            patch("runtime.companion.Memory") as memory_cls,
-            patch("runtime.companion.Relationship") as relationship_cls,
+            patch("nacremancer.runtime.companion.Memory") as memory_cls,
+            patch("nacremancer.runtime.companion.Relationship") as relationship_cls,
         ):
             memory_cls.return_value = object()
             relationship_cls.return_value = object()
@@ -496,7 +496,7 @@ class CompanionTest(unittest.TestCase):
                 builds.append(1)
                 return model
 
-            with patch("runtime.companion.build_dream_model", side_effect=fake_build):
+            with patch("nacremancer.runtime.companion.build_dream_model", side_effect=fake_build):
                 reports = _run_session_dream(
                     path,
                     since=datetime(2026, 12, 25, 0, 30, tzinfo=timezone.utc),

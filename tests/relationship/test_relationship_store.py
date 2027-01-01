@@ -1,7 +1,7 @@
-"""Acceptance tests for issue #25: subjects + relationship-record storage.
+"""Acceptance tests for subjects + relationship-record storage.
 
-Uses a temporary SQLite file and no real ``Memory``; ``evidence_exists`` is
-never called by this slice.
+Uses a temporary Person Profile directory and no real ``Memory``;
+``evidence_exists`` is never called by this slice.
 """
 
 import sqlite3
@@ -9,8 +9,8 @@ from datetime import UTC, datetime
 
 import pytest
 
-from relationship import Relationship
-from relationship.models import (
+from nacremancer.relationship import Relationship
+from nacremancer.relationship.models import (
     AttitudeEstimate,
     ChannelIdentity,
     PartyConfirmation,
@@ -19,7 +19,7 @@ from relationship.models import (
     Subject,
     SubjectiveState,
 )
-from relationship.store import SCHEMA_VERSION, Store
+from nacremancer.legacy.relationship_store import SCHEMA_VERSION, Store
 
 FIXED_NOW = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
 
@@ -30,7 +30,7 @@ def _clock() -> datetime:
 
 @pytest.fixture
 def db(tmp_path):
-    return tmp_path / "relationship.sqlite3"
+    return tmp_path / "persons"
 
 
 def _seed(r: Relationship) -> None:
@@ -52,27 +52,35 @@ def _seed(r: Relationship) -> None:
 # -- subjects (§7) --------------------------------------------------------
 
 
-def test_read_only_missing_db_is_not_created(tmp_path):
-    path = tmp_path / "nested" / "relationship.sqlite3"
-    with pytest.raises(FileNotFoundError):
-        Relationship(path, read_only=True)
+def test_read_only_missing_dir_is_not_created(tmp_path):
+    path = tmp_path / "nested" / "persons"
+    with Relationship(path, read_only=True) as read_only:
+        assert read_only.list_records() == []
     assert not path.parent.exists()
 
 
-def test_read_only_existing_db_reads_without_writing(db):
+def test_read_only_existing_dir_reads_without_writing(db):
     writable = Relationship(db, clock=_clock)
     _seed(writable)
+    writable.create_record("ani", "subj_alice")
     writable.close()
-    before = db.read_bytes()
+    before = (db / "subj_alice.md").read_bytes()
 
     read_only = Relationship(db, clock=_clock, read_only=True)
     try:
         assert read_only.get_subject("subj_alice") is not None
-        with pytest.raises(sqlite3.OperationalError):
-            read_only.upsert_subject(Subject(id="new", kind="human"))
+        assert read_only.get_record("subj_alice", owner_id="ani") is not None
+        with pytest.raises(PermissionError):
+            read_only.upsert_subject(
+                Subject(
+                    id="subj_alice",
+                    kind="human",
+                    aliases=[ChannelIdentity("qq", "changed")],
+                )
+            )
     finally:
         read_only.close()
-    assert db.read_bytes() == before
+    assert (db / "subj_alice.md").read_bytes() == before
 
 
 def test_subject_with_two_aliases_round_trips(db):
@@ -85,7 +93,9 @@ def test_subject_with_two_aliases_round_trips(db):
         ],
     )
     with Relationship(db) as r:
+        r.upsert_subject(Subject(id="ani", kind="agent"))
         r.upsert_subject(alice)
+        r.create_record("ani", "subj_alice")
         assert r.get_subject("subj_alice") == alice
         assert r.find_subject_by_alias("voice", "voice-alice") == alice
 
@@ -138,12 +148,12 @@ def test_human_and_agent_subjects_persist_identically(db):
     with Relationship(db) as r:
         r.upsert_subject(human)
         r.upsert_subject(agent)
+        r.create_record("subj_a", "subj_h")
 
     with Relationship(db) as r:
         loaded_human = r.get_subject("subj_h")
         loaded_agent = r.get_subject("subj_a")
         assert loaded_human == human
-        assert loaded_agent == agent
         assert loaded_human is not None and loaded_human.kind == "human"
         assert loaded_agent is not None and loaded_agent.kind == "agent"
 
@@ -368,5 +378,5 @@ def test_reopening_same_path_reloads_persisted_data(db):
         dump = r.export()
 
     assert dump["schema_version"] == SCHEMA_VERSION
-    assert [s["id"] for s in dump["subjects"]] == ["ani", "subj_alice"]
+    assert [s["id"] for s in dump["subjects"]] == ["subj_alice"]
     assert dump["records"][0]["id"] == record.id

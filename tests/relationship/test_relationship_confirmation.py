@@ -11,7 +11,7 @@ import math
 
 import pytest
 
-from relationship.confirmation import (
+from nacremancer.relationship.confirmation import (
     ConfirmationResult,
     assess_attitude,
     evaluate_mutual_confirmation,
@@ -19,7 +19,7 @@ from relationship.confirmation import (
     revise_attitude,
     validate_confidence,
 )
-from relationship.models import (
+from nacremancer.relationship.models import (
     ATTITUDE_ESTIMATES,
     AttitudeEstimate,
     PartyConfirmation,

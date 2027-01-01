@@ -20,3 +20,4 @@ persona/
 
 # runtime debug traces (NACRE_DEBUG=1)
 logs/
+todo.md

@@ -24,7 +24,7 @@ uv run Nacremancer run --persona ani
 
 `chat.py` remains the low-level debug entrypoint; daily use goes through `Nacremancer run`.
 
-Configure models and providers in `config/models.py`; put secrets in `.env` (gitignored).
+Configure models and providers in `nacremancer/config.py`; put secrets in `.env` (gitignored).
 
 ## Bring Your Own Persona
 
@@ -35,14 +35,14 @@ Persona profiles are separate from the engine. You only need to provide a charac
 Run the interactive wizard and answer a few prompts (name, brief identity, likes, etc.):
 
 ```sh
-uv run python scripts/setup_wizard.py
+uv run python scripts/setup/setup_wizard.py
 ```
 
 It creates a full persona directory under `personas/<name>/`: `persona.toml`, `core.md`, `prompts/` (editable chat/dream contracts), and `memory/` (isolated stores for this persona), then prints the next command to run.
 Non-interactive mode is also available:
 
 ```sh
-uv run python scripts/setup_wizard.py --non-interactive \
+uv run python scripts/setup/setup_wizard.py --non-interactive \
   --name Mira --path personas/mira --identity "24, curious and calm."
 ```
 
@@ -140,13 +140,12 @@ For runtime chat, `messages[0]` is composed of `core.md` + `chat-mode.md`; dream
 
 | Path | Contents |
 | --- | --- |
-| `cli.py` | User CLI entrypoint (`Nacremancer run ...`) |
-| `chat.py` | Low-level debug entrypoint |
-| `persona.py` / `prompts/` | Persona loader and generic chat/dream default contracts |
+| `nacremancer/` | All runtime code (single import root): `runtime/`, `session/`, `memory/`, `system_one/`, `language/`, `relationship/`, `voice/`, `person_profile.py`, `config.py`, `persona.py`, `cli.py`, `chat.py` |
+| `cli.py` / `chat.py` | Thin root launchers (implementations live in `nacremancer/cli.py` and `nacremancer/chat.py`) |
+| `prompts/` | Generic chat/dream default contracts + extraction rule |
 | `personas/example/` | Minimal example persona (public skeleton) |
 | `personas/ani/` | Local private persona: profile + `prompts/` + `memory/` (gitignored) |
-| `runtime/`, `session/`, `brain/`, `relationship/`, `voice/` | Runtime, session, memory/dreaming, relationship model, voice |
-| `scripts/` | Evaluation and check scripts (`scripts/check` = import check + doc link check + full pytest) |
+| `scripts/` | Evaluation/migration/visualization/setup scripts (`scripts/check` = import check + doc link check + full pytest) |
 
 ## Tests
 

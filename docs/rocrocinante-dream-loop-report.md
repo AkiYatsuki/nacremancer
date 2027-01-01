@@ -193,11 +193,11 @@ Turn 2 (system, user, assistant, user):
 
 ### 已落地的配置调整
 
-- `config/models.py` 新增：
+- `nacremancer/config.py` 新增：
   - `DREAM_BACKEND = "siliconflow"`
   - `DREAM_LLM = "deepseek-ai/DeepSeek-V4.1-Flash"`
   - `LLM = "my-rocinante"` 保持不变（Ani Chat）
-- `scripts/dream_init.py` 的 `build_dream_model` / `run_dream_init` / CLI `--backend` 默认值改用 `DREAM_BACKEND`；显式 `--backend ollama` 仍可用于实验。
+- `scripts/ops/dream_init.py` 的 `build_dream_model` / `run_dream_init` / CLI `--backend` 默认值改用 `DREAM_BACKEND`；显式 `--backend ollama` 仍可用于实验。
 
 ---
 
