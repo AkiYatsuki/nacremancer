@@ -1,4 +1,4 @@
-"""Summarize a finished session into one memory Ani can recall later.
+"""Summarize a finished session into one memory the persona can recall later.
 
 The summary is stored by the runtime (``session/continuity.py``) as a memory entry; this
 module only builds the prompt and parses the reply, so it stays free of memory
@@ -13,8 +13,11 @@ from typing import Any
 from ollama import chat
 
 from config.models import LLM
+from persona import current_name
 
-_SPEAKERS = {"user": "User", "assistant": "Ani"}
+
+def _speaker_labels(agent_name: str | None = None) -> dict[str, str]:
+    return {"user": "User", "assistant": agent_name or current_name()}
 
 # Keep the prompt within the small chat model's window. The tail is the most
 # useful part: it holds the end of the session the next opening resumes from.
@@ -24,15 +27,19 @@ _PREFIXES = ("Memory:", "Summary:", "memory:", "summary:")
 
 
 def _render_transcript(
-    transcript: Sequence[Mapping[str, Any]], *, max_chars: int = MAX_TRANSCRIPT_CHARS
+    transcript: Sequence[Mapping[str, Any]],
+    *,
+    max_chars: int = MAX_TRANSCRIPT_CHARS,
+    agent_name: str | None = None,
 ) -> str:
+    speakers = _speaker_labels(agent_name)
     lines: list[str] = []
     for turn in transcript:
         text = str(turn.get("content", "")).strip()
         if not text:
             continue
         role = str(turn.get("role", "")).strip().lower()
-        lines.append(f"{_SPEAKERS.get(role, role.title() or '?')}: {text}")
+        lines.append(f"{speakers.get(role, role.title() or '?')}: {text}")
 
     rendered = "\n".join(lines)
     if max_chars > 0 and len(rendered) > max_chars:
@@ -45,13 +52,20 @@ def _render_transcript(
 
 
 def build_summary_prompt(
-    transcript: Sequence[Mapping[str, Any]], *, max_chars: int = MAX_TRANSCRIPT_CHARS
+    transcript: Sequence[Mapping[str, Any]],
+    *,
+    max_chars: int = MAX_TRANSCRIPT_CHARS,
+    agent_name: str | None = None,
 ) -> str:
     """Build the persona-free prompt that asks for a session summary."""
-    dialogue = _render_transcript(transcript, max_chars=max_chars) or "(empty)"
+    agent = agent_name or current_name()
+    dialogue = (
+        _render_transcript(transcript, max_chars=max_chars, agent_name=agent)
+        or "(empty)"
+    )
     return (
-        "You are closing a conversation between Ani (a companion) and the user.\n"
-        "Write a compact memory of this session in 2-3 sentences, as Ani would "
+        f"You are closing a conversation between {agent} (a companion) and the user.\n"
+        f"Write a compact memory of this session in 2-3 sentences, as {agent} would "
         "recall it later.\n"
         "Name the concrete topics, events, plans, or promises they discussed "
         "(not just moods), and how the session ended.\n"

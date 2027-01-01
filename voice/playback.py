@@ -13,7 +13,7 @@ audio is therefore queued behind the one currently playing instead of opening a
 second player.
 
 Kept free of model/TTS imports so the ordering rules can be unit-tested without
-touching the network or Ani's stores.
+touching the network or the companion's stores.
 """
 
 from __future__ import annotations
@@ -60,7 +60,7 @@ class PlaybackWorker:
     ) -> None:
         self._factory = player_factory
         self._jobs: "queue.Queue[_Turn | None]" = queue.Queue()
-        self._dump_path = os.environ.get("ANI_AUDIO_DUMP")
+        self._dump_path = os.environ.get("NACRE_AUDIO_DUMP")
         self._on_busy_change = on_busy_change
         self._pending_turns = 0
         self._busy = False

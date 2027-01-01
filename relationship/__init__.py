@@ -151,7 +151,7 @@ class Relationship:
     def create_record(
         self, owner_id: str, target_subject_id: str
     ) -> RelationshipRecord:
-        """Create the durable Ani -> target record.
+        """Create the durable persona -> target record.
 
         This is an explicit caller action, not an automatic side effect of
         observing a subject. Callers create a record only after a meaningful
@@ -161,7 +161,7 @@ class Relationship:
 
         Both subjects must already exist. The record starts with all
         subjective dimensions unknown, no assessments, and no relationship
-        type: Ani's owner id does not imply any relationship type. Calling
+        type: the persona's owner id does not imply any relationship type. Calling
         again for the same ``(owner_id, target_subject_id)`` returns the
         existing record.
         """
@@ -342,7 +342,7 @@ class Relationship:
         self._store.upsert_assessment(record_id, assessment)
 
     def save_attitude(self, record_id: str, estimate: AttitudeEstimate) -> None:
-        """Replace Ani's estimate of how the target regards her."""
+        """Replace the persona's estimate of how the target regards the persona."""
         if estimate.estimate not in ATTITUDE_ESTIMATES:
             raise ValueError(
                 f"invalid attitude estimate {estimate.estimate!r}; "

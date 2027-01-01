@@ -24,8 +24,9 @@ Fixed Batch A (408 exam / physics→CS seed, same prompt, budget, schema):
 
 Route: `config/models.py` `DREAM_BACKEND = "siliconflow"`, `DREAM_LLM =
 "deepseek-ai/DeepSeek-V4.1-Flash"`, `LLM = "my-rocinante"` unchanged.
-`Dreamer(model=...)` keeps the model injectable. Chat and Dream share Ani Core,
-`persona/dream-mode.md`, the memory graph, node/edge schema and the action
+`Dreamer(model=...)` keeps the model injectable. Chat and Dream share the active
+persona core, its dream contract (`prompts/dream-mode.md` or persona override),
+the memory graph, node/edge schema and the action
 executor.
 
 ## 2. `TEMPLATE {{ .Prompt }}` in the Modelfile is not a broken template

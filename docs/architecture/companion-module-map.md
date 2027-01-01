@@ -120,7 +120,7 @@ class Companion:
 
 ### 临时会话模式
 
-`ANI_MEMORY_WRITE=0`（或 `chat.py --ephemeral` / `Companion.open(ephemeral=True)` /
+`NACRE_MEMORY_WRITE=0`（或 `chat.py --ephemeral` / `Companion.open(ephemeral=True)` /
 直接构造 `Companion(ephemeral=True)`）把本次会话当作临时的：仍读取已有 memory 与
 relationship 渲染进 prompt，但所有长期写入都不发生：notice 不传 memory/relationship
 （跳过 `MemoryState` 与 `RelationshipState`，保留内存态 `SessionState`），首轮不建

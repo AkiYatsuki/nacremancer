@@ -91,9 +91,9 @@ class ContextBoundaryTest(unittest.TestCase):
         self.assertEqual(context.prior_turns(), history)
         self.assertEqual(context.latest_user_text(), "he just left")
         self.assertEqual(
-            context.render_current_turn(), "User: he just left\nAni: oh?"
+            context.render_current_turn(), "User: he just left\nNova: oh?"
         )
-        self.assertEqual(context.render_history(), "Ani: older reply")
+        self.assertEqual(context.render_history(), "Nova: older reply")
 
     def test_history_is_context_only_in_memory_prompt(self):
         context = Context(
@@ -235,9 +235,9 @@ class StateIsolationTest(unittest.TestCase):
         prompt = build_scene_prompt(context)
 
         self.assertIn("User: older line", prompt)
-        self.assertIn("Ani: old reply", prompt)
+        self.assertIn("Nova: old reply", prompt)
         self.assertIn("User: now", prompt)
-        self.assertIn("Ani: ok", prompt)
+        self.assertIn("Nova: ok", prompt)
 
     def test_relationship_prompt_keeps_full_recent_dialogue(self):
         context = Context(
@@ -249,7 +249,7 @@ class StateIsolationTest(unittest.TestCase):
         prompt = build_relationship_prompt(context)
 
         self.assertIn("User: older line", prompt)
-        self.assertIn("Ani: old reply", prompt)
+        self.assertIn("Nova: old reply", prompt)
         self.assertIn("User: now", prompt)
 
     def test_memory_state_is_self_gating(self):

@@ -16,16 +16,16 @@ import pytest
 
 from relationship import Relationship
 from relationship.render import (
-    RELATIONSHIP_CONTEXT_HEADER,
     ensure_identity,
     ensure_record_after_interaction,
     inject_relationship_context,
     relationship_context,
+    relationship_context_header,
     render_relationship_context,
     run_session_boundary,
 )
 
-OWNER = "subj_ani"
+OWNER = "subj_agent"
 TARGET = "subj_user"
 NOW = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
 EVIDENCE = {"e1", "e2"}
@@ -230,7 +230,7 @@ def test_inject_uses_compact_header():
         ],
         "ctx",
     )
-    assert RELATIONSHIP_CONTEXT_HEADER in out[1]["content"]
+    assert relationship_context_header() in out[1]["content"]
 
 
 # -- 6. boundary hook fires exactly once, with no per-message path ----------
@@ -334,7 +334,7 @@ def test_unknown_attitude_is_reported_as_unknown(world):
 
     text = relationship_context(world, target_id=TARGET, owner_id=OWNER)
 
-    attitude_lines = [line for line in text.splitlines() if "regards her" in line]
+    attitude_lines = [line for line in text.splitlines() if "regards Nova" in line]
     assert len(attitude_lines) == 1
     attitude_line = attitude_lines[0].lower()
     assert "unknown" in attitude_line

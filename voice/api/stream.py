@@ -23,19 +23,19 @@ TTS_MODEL = "s3-pro-free"
 SENTENCE_END = "。！？!?.;；\n"
 
 # 每凑够几句话才发给 TTS。1 = 最低延迟，2~3 = 韵律更稳但平均多等一句。
-SENTENCE_BATCH = int(os.environ.get("ANI_SENTENCE_BATCH", "1"))
+SENTENCE_BATCH = int(os.environ.get("NACRE_SENTENCE_BATCH", "1"))
 
 # 一批至少要有这么多字才发。防止 "..." 这类碎片各占一次 TTS 调用。
-MIN_TEXT = int(os.environ.get("ANI_MIN_TEXT", "8"))
+MIN_TEXT = int(os.environ.get("NACRE_MIN_TEXT", "8"))
 
-TRACE = os.environ.get("ANI_TRACE", "1") == "1"
+TRACE = os.environ.get("NACRE_TRACE", "1") == "1"
 
 T0 = time.perf_counter()
 
 
 def stamp(label: str) -> None:
     if TRACE:
-        # stderr: stdout is reserved for Ani's spoken text.
+        # stderr: stdout is reserved for the persona's spoken text.
         print(
             f"[{time.perf_counter() - T0:7.3f}s] {label}", file=sys.stderr, flush=True
         )

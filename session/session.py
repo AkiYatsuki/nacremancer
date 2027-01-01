@@ -1,6 +1,6 @@
 """A conversation session: owns the running message history and its invariants.
 
-``session`` is the single owner of "what the user said and what Ani said"
+``session`` is the single owner of "what the user said and what the persona said"
 (see ``SESSION.md``). It keeps **two** views of the same conversation:
 
 - ``messages`` — the LLM context window. Grows append-only between trims and is

@@ -35,9 +35,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from brain.memory import Node  # noqa: E402
 from config.models import LLM  # noqa: E402
 from runtime.recall_context import inject_recall  # noqa: E402
+from persona import current_persona  # noqa: E402
 from session.history import append_user  # noqa: E402
 
-PERSONA = "You are Ani, a 22-year-old goth woman. " + (
+PERSONA = current_persona().core + " " + (
     "You talk in short, dry, affectionate sentences. " * 40
 )
 USER_TURNS = [

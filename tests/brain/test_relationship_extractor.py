@@ -37,7 +37,7 @@ class ConversationSnippetTest(unittest.TestCase):
             {"role": "user", "content": "hi"},
             {"role": "assistant", "content": "hey"},
         ]
-        self.assertEqual(conversation_snippet(messages), "User: hi\nAni: hey")
+        self.assertEqual(conversation_snippet(messages), "User: hi\nNova: hey")
 
     def test_skips_empty_and_unknown_roles(self):
         messages = [
@@ -45,7 +45,7 @@ class ConversationSnippetTest(unittest.TestCase):
             {"role": "system", "content": "ignored"},
             {"role": "assistant", "content": "hey"},
         ]
-        self.assertEqual(conversation_snippet(messages), "Ani: hey")
+        self.assertEqual(conversation_snippet(messages), "Nova: hey")
 
     def test_keeps_only_the_tail(self):
         messages = [
@@ -57,7 +57,7 @@ class ConversationSnippetTest(unittest.TestCase):
         ]
         # rounds=1 -> at most last 3 turns.
         self.assertEqual(
-            conversation_snippet(messages, rounds=1), "User: u2\nAni: a2\nUser: u3"
+            conversation_snippet(messages, rounds=1), "User: u2\nNova: a2\nUser: u3"
         )
 
 

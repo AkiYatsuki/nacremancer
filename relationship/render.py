@@ -8,22 +8,24 @@ no per-message update path.
 
 Rendering must never invent state: an unknown dimension or attitude estimate is
 reported as unknown, never coerced to ``0`` or to a fabricated feeling (§3.1,
-§4). The persona boundary is respected by describing Ani's internal state
-as her own impression, never as the other party's verified feelings (§13).
+§4). The persona boundary is respected by describing the persona's internal
+state as its own impression, never as the other party's verified feelings (§13).
 """
 
 from __future__ import annotations
 
+from persona import current_name
 from relationship.models import ChannelIdentity, RelationshipRecord, Subject
 
-# Prefix used when injecting rendered context into a message list. Kept stable
-# so a repeat injection of identical context is detectable and does not stack.
-RELATIONSHIP_CONTEXT_HEADER = (
-    "Relationship context (Ani's internal impression, not verified facts):"
-)
+
+def relationship_context_header(agent_name: str | None = None) -> str:
+    """Prefix used when injecting rendered context into a message list."""
+    name = agent_name or current_name()
+    return f"Relationship context ({name}'s internal impression, not verified facts):"
+
 
 __all__ = [
-    "RELATIONSHIP_CONTEXT_HEADER",
+    "relationship_context_header",
     "ensure_identity",
     "ensure_record_after_interaction",
     "inject_relationship_context",
@@ -48,21 +50,24 @@ def render_relationship_context(
     record: RelationshipRecord | None,
     *,
     display_name: str | None = None,
+    agent_name: str | None = None,
 ) -> str:
     """Render a compact, prompt-sized description of a relationship record.
 
     With no record, the text states conservatively that no relationship has
     formed yet and must not assume closeness or romance. With a record, only
     known facts are described: assessments by type/status, subjective
-    dimensions that have a value, and an attitude estimate framed as Ani's
-    belief. Unknown dimensions are listed as unknown, never rendered as zero.
+    dimensions that have a value, and an attitude estimate framed as the
+    persona's belief. Unknown dimensions are listed as unknown, never rendered
+    as zero.
     """
     name = _label(display_name)
+    agent = agent_name or current_name()
 
     if record is None:
         return (
-            f"No relationship between Ani and {name} has formed yet. "
-            f"Treat {name} as someone Ani is still getting to know: do not "
+            f"No relationship between {agent} and {name} has formed yet. "
+            f"Treat {name} as someone {agent} is still getting to know: do not "
             "assume closeness, romance, or any established bond. Do not "
             "invent feelings, familiarity, a shared past, a meeting story, "
             "or prior conversations that are not in this context."
@@ -70,7 +75,7 @@ def render_relationship_context(
 
     lines = [
         (
-            f"Ani's current relationship context with {name} "
+            f"{agent}'s current relationship context with {name} "
             "(internal impression, not verified facts):"
         )
     ]
@@ -85,7 +90,7 @@ def render_relationship_context(
     else:
         lines.append("- Assessments: none established yet")
 
-    # -- Ani's subjective dimensions (§3) ----------------------------------
+    # -- the persona's subjective dimensions (§3) --------------------------
     state = record.subjective_state
     known: list[str] = []
     unknown: list[str] = []
@@ -97,24 +102,24 @@ def render_relationship_context(
             known.append(f"{dimension} {_number(value)}")
 
     if known:
-        lines.append("- Ani's known feelings: " + ", ".join(known))
+        lines.append(f"- {agent}'s known feelings: " + ", ".join(known))
     if unknown:
         lines.append(
             "- Unknown feelings (do not assume a value): " + ", ".join(unknown)
         )
 
-    # -- Ani's estimate of the target's attitude (§4) ----------------------
+    # -- the persona's estimate of the target's attitude (§4) --------------
     attitude = record.other_attitude_estimate
     if attitude is not None and attitude.estimate != "unknown":
         lines.append(
-            f"- Ani's belief about how {name} regards her: "
-            f"{attitude.estimate} (her estimate, not the target's verified state)"
+            f"- {agent}'s belief about how {name} regards {agent}: "
+            f"{attitude.estimate} (an estimate, not the target's verified state)"
         )
     else:
-        lines.append(f"- Ani's belief about how {name} regards her: unknown")
+        lines.append(f"- {agent}'s belief about how {name} regards {agent}: unknown")
 
     lines.append(
-        "These are Ani's internal feelings and estimates, not the target's "
+        f"These are {agent}'s internal feelings and estimates, not the target's "
         "confirmed state; do not present them as mutual facts or assert any "
         "relationship type that is not listed above. Do not invent a shared "
         "past or conversations beyond what is listed."
@@ -178,6 +183,7 @@ def relationship_context(
     target_id: str,
     owner_id: str | None = None,
     display_name: str | None = None,
+    agent_name: str | None = None,
 ) -> str:
     """Load the record (if any) and render it; never creates anything.
 
@@ -185,7 +191,9 @@ def relationship_context(
     or unknown target is never described as close or romantic.
     """
     record = rel.get_record(target_id, owner_id)
-    return render_relationship_context(record, display_name=display_name)
+    return render_relationship_context(
+        record, display_name=display_name, agent_name=agent_name
+    )
 
 
 def _latest_user_index(messages: list[dict]) -> int | None:
@@ -205,6 +213,8 @@ def _latest_assistant_index(messages: list[dict]) -> int | None:
 def inject_relationship_context(
     messages: list[dict],
     context: str,
+    *,
+    agent_name: str | None = None,
 ) -> list[dict]:
     """Return a new message list carrying ``context`` without breaking roles.
 
@@ -231,7 +241,7 @@ def inject_relationship_context(
     The input list is left untouched, and injecting the same context twice is
     a no-op after the first call.
     """
-    payload = f"{RELATIONSHIP_CONTEXT_HEADER}\n{context}".strip()
+    payload = f"{relationship_context_header(agent_name)}\n{context}".strip()
     result = [dict(message) for message in messages]
 
     for message in result:

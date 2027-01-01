@@ -2265,7 +2265,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--embedder",
         choices=("hashing", "ollama"),
-        default=os.environ.get("ANI_BENCH_EMBEDDER", "hashing"),
+        default=os.environ.get("NACRE_BENCH_EMBEDDER", "hashing"),
         help="semantic arm embedder; 'hashing' is offline-deterministic (default)",
     )
     parser.add_argument(

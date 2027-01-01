@@ -53,22 +53,22 @@ SNIPPETS = {
     "trust_share": (
         "User: honestly i've been really stressed about this exam, like i can't "
         "eat. i don't usually tell people that.\n"
-        "Ani: hey, that sounds heavy. i'm glad you told me. what's the worst part?"
+        "Assistant: hey, that sounds heavy. i'm glad you told me. what's the worst part?"
     ),
     "warm_banter": (
         "User: your voice is honestly so calming, i could listen all night.\n"
-        "Ani: stop, you're gonna make me blush. but okay, keep talking."
+        "Assistant: stop, you're gonna make me blush. but okay, keep talking."
     ),
     "dismissive": (
-        "User: whatever, this is boring. don't bother.\nAni: oh. okay then."
+        "User: whatever, this is boring. don't bother.\nAssistant: oh. okay then."
     ),
     "familiar_routine": (
         "User: hey again, back for our usual late-night chat.\n"
-        "Ani: you're predictable in the best way. pull up."
+        "Assistant: you're predictable in the best way. pull up."
     ),
     "boundary": (
         "User: i'd rather not talk about that. it's private.\n"
-        "Ani: that's fair, i won't push. we can talk about something else."
+        "Assistant: that's fair, i won't push. we can talk about something else."
     ),
 }
 
@@ -78,9 +78,9 @@ def _fresh_relationship(*, permit_evidence: bool = False) -> Relationship:
         Path(tempfile.mkdtemp()) / "proposal-bench.sqlite3",
         evidence_exists=(lambda _id: True) if permit_evidence else None,
     )
-    rel.upsert_subject(Subject("subj_ani", "agent"))
+    rel.upsert_subject(Subject("subj_agent", "agent"))
     rel.upsert_subject(Subject("subj_user", "human"))
-    rel.create_record("subj_ani", "subj_user")
+    rel.create_record("subj_agent", "subj_user")
     return rel
 
 

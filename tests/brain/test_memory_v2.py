@@ -425,9 +425,9 @@ class TestDreaming(MemoryV2TestCase):
 
 class TestDreamMessages(MemoryV2TestCase):
     def test_system_prompt_combines_ani_core_and_dream_mode(self):
-        prompt = build_dream_system_prompt(persona="ANI_CORE_SENTINEL")
+        prompt = build_dream_system_prompt(persona="NACRE_CORE_SENTINEL")
 
-        self.assertIn("ANI_CORE_SENTINEL", prompt)
+        self.assertIn("NACRE_CORE_SENTINEL", prompt)
         self.assertIn("Dream Mode", prompt)
         self.assertIn("evidence", prompt.lower())
         self.assertIn("attach_sources", prompt)
@@ -464,25 +464,26 @@ class TestDreamMessages(MemoryV2TestCase):
         self.assertEqual(created.topic.display, "🎸 Music")
 
     def test_dream_prompt_uses_dream_mode_file_and_excludes_chat_contract(self):
-        core = Path("persona/ani-core.md").read_text(encoding="utf-8").strip()
-        dream_mode = Path("persona/dream-mode.md").read_text(encoding="utf-8").strip()
+        core = Path("personas/example/core.md").read_text(encoding="utf-8").strip()
+        dream_mode = Path("prompts/dream-mode.md").read_text(encoding="utf-8").strip()
+        dream_mode = dream_mode.replace("{name}", "Nova")
 
         prompt = build_dream_system_prompt()
 
         self.assertIn(core, prompt)
         self.assertIn(dream_mode, prompt)
         self.assertNotIn("## Output format (always)", prompt)
-        self.assertNotIn("Write only the words Ani says out loud", prompt)
+        self.assertNotIn("says out loud", prompt)
 
     def test_build_dream_messages_seeds_the_model_with_inspected_nodes(self):
         fact_id = remember_node(self.store, "User avoids phone calls.", topic="anxiety")
 
         messages = build_dream_messages(
-            self.store, [fact_id], persona="ANI_CORE_SENTINEL"
+            self.store, [fact_id], persona="NACRE_CORE_SENTINEL"
         )
 
         self.assertEqual([m["role"] for m in messages], ["system", "user"])
-        self.assertIn("ANI_CORE_SENTINEL", messages[0]["content"])
+        self.assertIn("NACRE_CORE_SENTINEL", messages[0]["content"])
         self.assertIn(fact_id, messages[1]["content"])
         self.assertIn("User avoids phone calls.", messages[1]["content"])
 
@@ -648,7 +649,7 @@ class TestChatDreamModel(MemoryV2TestCase):
         context = DreamContext(
             seed_ids=[fact_id],
             messages=build_dream_messages(
-                self.store, [fact_id], persona="ANI_CORE_SENTINEL"
+                self.store, [fact_id], persona="NACRE_CORE_SENTINEL"
             ),
         )
 
@@ -656,7 +657,7 @@ class TestChatDreamModel(MemoryV2TestCase):
 
         self.assertEqual(action.action, "search_nodes")
         self.assertEqual(sent_messages[0][0]["role"], "system")
-        self.assertIn("ANI_CORE_SENTINEL", sent_messages[0][0]["content"])
+        self.assertIn("NACRE_CORE_SENTINEL", sent_messages[0][0]["content"])
         self.assertIn(fact_id, sent_messages[0][1]["content"])
         self.assertIn("budget", sent_messages[0][-1]["content"].lower())
         self.assertEqual(model.model, "test-model")

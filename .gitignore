@@ -8,11 +8,13 @@ tmp/
 .zed/
 .vscode/
 
-data/memory
-data/relationship
+# Private runtime data (memory, relationship, archives)
+data/
 
-# runtime debug traces (ANI_DEBUG=1)
+# Private/local persona. Only personas/example is tracked as the skeleton.
+persona/
+personas/*/
+!personas/example/
+
+# runtime debug traces (NACRE_DEBUG=1)
 logs/
-
-# throwaway fixtures (test audio, scratch output)
-tmp/

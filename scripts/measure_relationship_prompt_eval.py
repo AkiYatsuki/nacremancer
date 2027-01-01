@@ -59,9 +59,9 @@ def _build_relationship() -> Relationship:
         Path(tempfile.mkdtemp()) / "relationship-bench.sqlite3",
         evidence_exists=lambda evidence_id: True,
     )
-    rel.upsert_subject(Subject("subj_ani", "agent"))
+    rel.upsert_subject(Subject("subj_agent", "agent"))
     rel.upsert_subject(Subject("subj_user", "human"))
-    rel.create_record("subj_ani", "subj_user")
+    rel.create_record("subj_agent", "subj_user")
     rel.apply_proposal(
         "subj_user",
         {
@@ -104,12 +104,12 @@ def measure_local(rel: Relationship) -> None:
     print("=== local domain latency (no model) ===")
     print(f"{'call':<34} {'n':>5} {'mean':>9} {'median':>9} {'p95':>9}")
     cases = [
-        ("get_record", 2000, lambda: rel.get_record("subj_user", "subj_ani")),
+        ("get_record", 2000, lambda: rel.get_record("subj_user", "subj_agent")),
         (
             "render relationship_context",
             5000,
             lambda: relationship_context(
-                rel, target_id="subj_user", owner_id="subj_ani"
+                rel, target_id="subj_user", owner_id="subj_agent"
             ),
         ),
         (
@@ -124,7 +124,7 @@ def measure_local(rel: Relationship) -> None:
             "on_session_boundary (no-op)",
             500,
             lambda: rel.on_session_boundary(
-                ["subj_user"], owner_id="subj_ani", interacted=True
+                ["subj_user"], owner_id="subj_agent", interacted=True
             ),
         ),
     ]
@@ -163,7 +163,7 @@ def measure_model(rel: Relationship, model: str, turns: int, num_predict: int) -
     )
 
     def context() -> str:
-        return relationship_context(rel, target_id="subj_user", owner_id="subj_ani")
+        return relationship_context(rel, target_id="subj_user", owner_id="subj_agent")
 
     def run(layout: str) -> list[tuple[int, int | None, float]]:
         history = [

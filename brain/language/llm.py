@@ -34,7 +34,7 @@ def stream_tokens(messages):
             yield text
 
     # Usage/timing live only on the final streaming chunk; log that one.
-    # 受 ANI_TIMING 开关控制，格式与 chat.py / feel.py 一致。
+    # 受 NACRE_TIMING 开关控制，格式与 chat.py / feel.py 一致。
     # 字段多，续行缩进对齐，避免单行过长。
     if final is not None:
         stamp(

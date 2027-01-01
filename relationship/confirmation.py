@@ -10,8 +10,8 @@ Two distinct concerns live here:
   expression from *each* party. One party saying "we are together" is only
   evidence of that party's view. A valid decline from either side blocks
   satisfaction (§5.1).
-* **Other-attitude estimate** is Ani's fallible belief about the target. It is
-  independent of Ani's ``SubjectiveState``: it must not mirror affinity/trust
+* **Other-attitude estimate** is the persona's fallible belief about the target. It is
+  independent of the persona's ``SubjectiveState``: it must not mirror affinity/trust
   and must not infer reciprocity. No evidence means ``unknown`` / ``None``,
   never a fabricated neutral (§4).
 """
@@ -204,7 +204,7 @@ def assess_attitude(
     evidence_ids: Iterable[str] | None = (),
     evidence_exists: EvidenceResolver = None,
 ) -> AttitudeEstimate:
-    """Build Ani's estimate of how the target regards her (§4).
+    """Build the persona's estimate of how the target regards the persona (§4).
 
     The estimate is an epistemic belief, not the target's verified state.
     Accepted estimates are those in ``ATTITUDE_ESTIMATES``. Evidence ids must
@@ -212,7 +212,7 @@ def assess_attitude(
     rejected as unverifiable.
 
     With no evidence ids the result is forced to ``unknown`` with ``None``
-    confidence — never a fabricated neutral. The function never reads Ani's
+    confidence — never a fabricated neutral. The function never reads the persona's
     ``SubjectiveState``, so affinity/trust cannot leak into this estimate.
     """
     if not isinstance(estimate, str) or estimate not in ATTITUDE_ESTIMATES:

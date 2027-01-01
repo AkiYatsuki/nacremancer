@@ -46,12 +46,11 @@
     width:min(330px,calc(100vw - 56px));
   }
   .searchfield{
-    display:flex;align-items:center;gap:10px;height:38px;padding:0 12px;
-    border:1px solid var(--hair-strong);
-    background:rgba(7,7,7,.86);
-    transition:border-color .18s,background .18s;
+    display:flex;align-items:center;gap:10px;height:38px;padding:0 10px;
+    border:0;background:linear-gradient(to bottom,rgba(7,7,7,.58),rgba(7,7,7,0));
+    transition:opacity .18s;
   }
-  .searchfield:focus-within{border-color:var(--ink);background:#070707}
+  .searchfield:focus-within{opacity:1}
   .searchfield svg{width:14px;height:14px;flex:none;stroke:var(--ink);fill:none;stroke-width:1.3;opacity:.75}
   .searchfield input{
     flex:1;min-width:0;background:transparent;border:0;outline:0;color:var(--ink);
@@ -59,22 +58,25 @@
   }
   .searchfield input::placeholder{color:var(--faint)}
   .searchfield kbd{
-    font:11px/1 var(--mono);color:var(--faint);border:1px solid var(--hair);
-    padding:3px 5px;font-family:var(--mono);
+    font:11px/1 var(--mono);color:var(--faint);
+    padding:0;border:0;font-family:var(--mono);
   }
   .results{
-    margin-top:1px;border:1px solid var(--hair-strong);border-top:0;background:#070707;
+    margin-top:6px;border:0;
+    background:linear-gradient(to bottom,rgba(7,7,7,.80),rgba(7,7,7,.50) 72%,rgba(7,7,7,0));
+    text-shadow:0 1px 4px rgba(0,0,0,.95);
+    padding:2px 8px 10px;
     max-height:min(340px,50vh);overflow-y:auto;display:none;
   }
   .results.open{display:block}
   .result{
     display:block;width:100%;text-align:left;background:transparent;border:0;
-    border-top:1px solid rgba(237,237,237,.14);padding:10px 12px;cursor:pointer;color:var(--ink);
+    border-top:1px solid rgba(237,237,237,.12);padding:9px 2px;cursor:pointer;color:var(--muted);
     font:12px/1.5 var(--mono);border-radius:0;
   }
   .result:first-child{border-top:0}
-  .result:hover,.result.active{background:#ededed;color:#070707}
-  .result:hover .result-sub,.result.active .result-sub{color:#070707}
+  .result:hover,.result.active{color:var(--ink)}
+  .result:hover .result-sub,.result.active .result-sub{color:var(--muted)}
   .result-id{font-size:11px;letter-spacing:.08em;opacity:.65}
   .result-title{display:block;margin-top:2px;font-size:12px;line-height:1.45;word-break:break-word}
   .result-sub{display:block;margin-top:2px;font-size:11px;line-height:1.4;color:var(--faint);word-break:break-word}
@@ -92,8 +94,9 @@
   .tip{
     position:fixed;left:0;top:0;z-index:12;pointer-events:none;
     width:260px;max-width:calc(100vw - 24px);
-    background:#0a0a0a;border:1px solid var(--hair-strong);
-    padding:11px 13px;
+    background:linear-gradient(to bottom,rgba(7,7,7,.84),rgba(7,7,7,.42) 74%,rgba(7,7,7,0));
+    border:0;
+    padding:10px 12px;text-shadow:0 1px 4px rgba(0,0,0,.95);
     opacity:0;transform:translateY(4px);
     transition:opacity .16s ease,transform .16s ease;
   }
@@ -104,18 +107,19 @@
   aside#detail{
     position:fixed;right:28px;top:78px;z-index:9;
     width:min(310px,calc(100vw - 32px));max-height:calc(100vh - 118px);overflow-y:auto;
-    background:#090909;border:1px solid var(--hair-strong);
-    padding:18px 18px 16px;
+    background:linear-gradient(to left,rgba(7,7,7,.72),rgba(7,7,7,.34) 68%,rgba(7,7,7,0));
+    border:0;
+    padding:14px 16px 18px 14px;text-shadow:0 1px 4px rgba(0,0,0,.95);
     opacity:0;transform:translateY(-8px);pointer-events:none;
     transition:opacity .22s ease,transform .22s ease;
   }
   aside#detail.open{opacity:1;transform:none;pointer-events:auto}
   .d-close{
     position:absolute;right:12px;top:12px;width:24px;height:24px;cursor:pointer;
-    background:transparent;border:1px solid var(--hair);color:var(--ink);
-    font:14px/1 var(--mono);padding:0;border-radius:0;
+    background:transparent;border:1px solid var(--hair);color:var(--muted);
+    font:16px/1 var(--mono);padding:0;border-radius:0;
   }
-  .d-close:hover{border-color:var(--ink)}
+  .d-close:hover{color:var(--ink)}
   .d-kicker{font:11px/1.4 var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--faint);padding-right:30px}
   .d-title{margin:8px 0 0;font-family:var(--display);font-weight:400;font-size:17px;line-height:1.35;letter-spacing:.02em;word-break:break-word}
   .d-topic{margin-top:5px;font:11px/1.5 var(--mono);letter-spacing:.06em;color:var(--muted);text-transform:uppercase}
@@ -131,8 +135,8 @@
     border-top:1px solid rgba(237,237,237,.14);padding:8px 0;cursor:pointer;color:var(--ink);
     font:11px/1.45 var(--mono);border-radius:0;
   }
-  .d-link:hover{background:#ededed;color:#070707;padding-left:6px;padding-right:6px}
-  .d-link:hover .d-link-sub{color:#070707}
+  .d-link:hover{color:var(--ink);padding-left:4px}
+  .d-link:hover .d-link-sub{color:var(--muted)}
   .d-link-kind{font-size:11px;letter-spacing:.1em;text-transform:uppercase;opacity:.6}
   .d-link-sub{display:block;margin-top:2px;font-size:11px;color:var(--faint);word-break:break-word}
   .empty{
@@ -232,13 +236,51 @@
   function lerp(a, b, t) { return a + (b - a) * t; }
   function easeOut(t) { return 1 - Math.pow(1 - clamp(t, 0, 1), 3); }
 
-  // ---------- shared vector field: everything (nodes, streamlines, membranes) rides it ----------
-  function flowAngle(x, y, t) {
-    return fbm(x * 0.00135 + t * 0.014, y * 0.00135 - t * 0.011, 2) * 2.9 + 0.55;
+  // ---------- background velocity field: incompressible stream-function flow ----------
+  // dx/dt = v(x,t),  v = (∂ψ/∂y, -∂ψ/∂x)
+  // ψ(x,y,t) = base·y + amp·fbm(x·s + t·advX, y·s + t·advY)
+  // Divergence-free by construction; C1 in space and time; no per-line randomness.
+  const FIELD = { s: 0.00075, advX: 0.008, advY: -0.005, amp: 75000, base: 16 };
+  function fbmD(x, y, oct) {
+    // value-noise fbm with analytic partial derivatives (single pass, C1)
+    let val = 0, dx = 0, dy = 0, wt = 0.5, f = 1, norm = 0;
+    for (let i = 0; i < oct; i++) {
+      const nx = x * f, ny = y * f;
+      const ix = Math.floor(nx), iy = Math.floor(ny);
+      const u = nx - ix, w = ny - iy;
+      const fx = u * u * (3 - 2 * u), fy = w * w * (3 - 2 * w);
+      const dfx = 6 * u * (1 - u), dfy = 6 * w * (1 - w);
+      const a = hash2(ix, iy), b = hash2(ix + 1, iy), c = hash2(ix, iy + 1), d = hash2(ix + 1, iy + 1);
+      const n = a + (b - a) * fx + (c - a) * fy + (a - b - c + d) * fx * fy;
+      const cr = a - b - c + d;
+      val += (n * 2 - 1) * wt;
+      dx += ((b - a) + cr * fy) * dfx * f * wt;
+      dy += ((c - a) + cr * fx) * dfy * f * wt;
+      norm += wt; wt *= 0.5; f *= 2.03;
+    }
+    return { v: val / norm, dx: dx / norm, dy: dy / norm };
+  }
+  function flowVec(x, y, t) {
+    const g = fbmD(x * FIELD.s + t * FIELD.advX, y * FIELD.s + t * FIELD.advY, 2);
+    const psiX = FIELD.amp * g.dx * FIELD.s;
+    const psiY = FIELD.base + FIELD.amp * g.dy * FIELD.s;
+    return { x: psiY, y: -psiX };
   }
   function flowDir(x, y, t) {
-    const a = flowAngle(x, y, t);
-    return { x: Math.cos(a), y: Math.sin(a) };
+    const v = flowVec(x, y, t);
+    const m = Math.hypot(v.x, v.y) || 1;
+    return { x: v.x / m, y: v.y / m, speed: m };
+  }
+  function rk4Step(x, y, t, h) {
+    const k1 = flowVec(x, y, t);
+    const k2 = flowVec(x + k1.x * h * 0.5, y + k1.y * h * 0.5, t + h * 0.5);
+    const k3 = flowVec(x + k2.x * h * 0.5, y + k2.y * h * 0.5, t + h * 0.5);
+    const k4 = flowVec(x + k3.x * h, y + k3.y * h, t + h);
+    return {
+      x: x + (h / 6) * (k1.x + 2 * k2.x + 2 * k3.x + k4.x),
+      y: y + (h / 6) * (k1.y + 2 * k2.y + 2 * k3.y + k4.y),
+      speed: Math.hypot(k1.x, k1.y),
+    };
   }
 
   // ---------- graph model (real semantics only) ----------
@@ -272,15 +314,15 @@
   assocs.forEach(function (n, i) { n.idx = "A" + String(i + 1).padStart(2, "0"); });
 
   // ---------- deterministic layout anchors ----------
-  const WORLD = { hw: 820, hh: 470 };
+  const WORLD = { hw: 1150, hh: 700 };
   function layoutGraph() {
     if (!nodes.length) return;
     const r = mulberry32(SEED ^ 0x51ed270b);
     assocs.forEach(function (n, i) {
       const ang = i * 2.399963 + 0.55;
       const rr = Math.sqrt((i + 0.5) / Math.max(1, assocs.length));
-      n.x = Math.cos(ang) * rr * 430 + (r() - 0.5) * 70;
-      n.y = Math.sin(ang) * rr * 255 + (r() - 0.5) * 46;
+      n.x = Math.cos(ang) * rr * 640 + (r() - 0.5) * 70;
+      n.y = Math.sin(ang) * rr * 390 + (r() - 0.5) * 46;
       n.r = 27 + Math.min(15, n.degree * 2.2);
     });
     const assocEdges = edges.filter(function (e) {
@@ -326,12 +368,12 @@
         linked.forEach(function (a) { cx += a.x; cy += a.y; });
         cx /= linked.length; cy /= linked.length;
         f.anchorAngle = r() * TAU;
-        f.anchorRadius = 74 + r() * 46 + (linked.length > 1 ? 18 : 0);
+        f.anchorRadius = 34 + r() * 22 + (linked.length > 1 ? 10 : 0);
       } else {
         const ang = r() * TAU;
-        const rr = 0.78 + r() * 0.16;
-        cx = Math.cos(ang) * WORLD.hw * rr * 0.82;
-        cy = Math.sin(ang) * WORLD.hh * rr;
+        const rr = 0.72 + r() * 0.12;
+        cx = Math.cos(ang) * 640 * rr;
+        cy = Math.sin(ang) * 390 * rr;
         f.anchorAngle = 0; f.anchorRadius = 0;
       }
       f.x = cx + Math.cos(f.anchorAngle) * f.anchorRadius;
@@ -393,7 +435,7 @@
         g = {
           key: key, fact: fact, a: fact || a, b: fact ? assoc : b,
           kinds: [], createdAt: null,
-          bow: (rng() * 2 - 1) * (fact ? 0.26 : 0.22),
+          bow: (rng() * 2 - 1) * (fact ? 0.07 : 0.05),
           phase: rng(), dash: 0,
           emph: 1, vis: 1, start: 0,
         };
@@ -405,7 +447,8 @@
     }
   })();
   function curveFor(g) {
-    const a = g.a, b = g.b;
+    const a = state.growth && g.a.entryPath ? nodeWorldDisplay(g.a, lastFrameNow) : g.a;
+    const b = state.growth && g.b.entryPath ? nodeWorldDisplay(g.b, lastFrameNow) : g.b;
     const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
     let nx = -(b.y - a.y), ny = b.x - a.x;
     const nl = Math.hypot(nx, ny) || 1;
@@ -437,15 +480,20 @@
     simTime: 0, acc: 0,
     pointer: { sx: -1, sy: -1, wx: 0, wy: 0 },
     reduce: REDUCED,
+    only: (function () {
+      const m = /#only=([a-z]+)/.exec(location.hash);
+      return m ? m[1] : null;
+    })(),
   };
 
-  // ---------- physics: clusters drift on the vector field, facts orbit their associations ----------
+  // ---------- physics: deterministic layout anchors + weak shared-field push ----------
+  // Spring forces keep the layout anchored to the deterministic layout (real structure);
+  // the shared field adds only a weak, damped drift. No per-node oscillators.
   const PHYS = {
-    assocSpring: 0.0016, factSpring: 0.0028,
-    assocFlow: 0.030, factFlow: 0.047,
-    assocDamp: 0.88, factDamp: 0.90,
-    maxSpeed: 0.45,
-    orbitSpin: 0.18,
+    assocSpring: 0.0022, factSpring: 0.0034,
+    assocFlow: 0.006, factFlow: 0.008,
+    assocDamp: 0.86, factDamp: 0.88,
+    maxSpeed: 0.28,
   };
   function stepPhysics() {
     const t = state.simTime;
@@ -456,22 +504,8 @@
     }
     for (const f of facts) {
       const d = flowDir(f.x, f.y, t);
-      let tx, ty;
-      if (f.anchorNodes.length) {
-        let cx = 0, cy = 0;
-        f.anchorNodes.forEach(function (a) { cx += a.x; cy += a.y; });
-        cx /= f.anchorNodes.length; cy /= f.anchorNodes.length;
-        // slow orbital drift of each fact around its real anchor set
-        const ang = t * PHYS.orbitSpin * (0.5 + f.seed * 0.7) + f.seed * TAU;
-        const ox = f.orbitX * Math.cos(ang * 0.06) - f.orbitY * Math.sin(ang * 0.06);
-        const oy = f.orbitX * Math.sin(ang * 0.06) + f.orbitY * Math.cos(ang * 0.06);
-        tx = cx + ox + Math.cos(ang * 0.5) * 5;
-        ty = cy + oy + Math.sin(ang * 0.5) * 5;
-      } else {
-        tx = f.ax; ty = f.ay;
-      }
-      f.vx += d.x * PHYS.factFlow + (tx - f.x) * PHYS.factSpring;
-      f.vy += d.y * PHYS.factFlow + (ty - f.y) * PHYS.factSpring;
+      f.vx += d.x * PHYS.factFlow + (f.ax - f.x) * PHYS.factSpring;
+      f.vy += d.y * PHYS.factFlow + (f.ay - f.y) * PHYS.factSpring;
     }
     // short-range repulsion keeps the tissue from collapsing
     for (let i = 0; i < facts.length; i++) {
@@ -529,22 +563,289 @@
     for (let i = 0; i < steps; i++) { state.simTime += 1 / 60; stepPhysics(); }
   }
 
-  // ---------- background flow lines (seeded, genuinely animated) ----------
-  const streamlines = [];
-  (function buildStreamlines() {
+  // ---------- background flow: persistent tracers advected by the time-dependent field ----------
+  const TRAIL_MAX = 70, TRAIL_SAMPLE_DT = 0.12;
+  const TRACER_BOUNDS = { hw: 1900, hh: 1300 };
+  const tracers = [];
+  const seedPool = [];
+  (function buildTracers() {
     const r = mulberry32(SEED ^ 0x8f3a1c27);
-    const cols = 9, rows = 7;
+    const cols = 30, rows = 20;
     for (let gy = 0; gy < rows; gy++) {
       for (let gx = 0; gx < cols; gx++) {
-        streamlines.push({
-          sx: (gx / (cols - 1) - 0.5) * 2500 + (r() - 0.5) * 130,
-          sy: (gy / (rows - 1) - 0.5) * 1400 + (r() - 0.5) * 90,
-          dash: 34 + r() * 36, gap: 14 + r() * 22,
-          speed: 16 + r() * 22, offset: r() * 200, alpha: 0.16 + r() * 0.14,
+        seedPool.push({
+          x: (gx / (cols - 1) - 0.5) * 2 * TRACER_BOUNDS.hw + (r() - 0.5) * 24,
+          y: (gy / (rows - 1) - 0.5) * 2 * TRACER_BOUNDS.hh + (r() - 0.5) * 18,
         });
       }
     }
+    const order = seedPool.slice();
+    for (let i = order.length - 1; i > 0; i--) {
+      const j = Math.floor(r() * (i + 1));
+      const tmp = order[i]; order[i] = order[j]; order[j] = tmp;
+    }
+    seedPool.length = 0;
+    seedPool.push.apply(seedPool, order);
+    seedPool.forEach(function (seed, i) {
+      tracers.push({
+        id: i, x: seed.x, y: seed.y, speed: 0,
+        trail: [{ x: seed.x, y: seed.y }], sampleAcc: 0, age: 0,
+      });
+    });
   })();
+  let tracerSeedCursor = 0;
+  function respawnTracer(tr) {
+    const seed = seedPool[tracerSeedCursor % seedPool.length];
+    tracerSeedCursor++;
+    tr.x = seed.x; tr.y = seed.y; tr.speed = 0; tr.age = 0; tr.sampleAcc = 0;
+    tr.trail = [{ x: seed.x, y: seed.y }];
+  }
+  function stepTracers(dt) {
+    const t = state.simTime;
+    for (const tr of tracers) {
+      const st = rk4Step(tr.x, tr.y, t, dt);
+      tr.x = st.x; tr.y = st.y; tr.speed = st.speed;
+      tr.age += dt;
+      tr.sampleAcc += dt;
+      if (tr.sampleAcc >= TRAIL_SAMPLE_DT) {
+        tr.sampleAcc = 0;
+        tr.trail.push({ x: tr.x, y: tr.y });
+        if (tr.trail.length > TRAIL_MAX) tr.trail.shift();
+      }
+      if (Math.abs(tr.x) > TRACER_BOUNDS.hw || Math.abs(tr.y) > TRACER_BOUNDS.hh || tr.age > 32) {
+        respawnTracer(tr);
+      }
+    }
+  }
+
+  // ---------- association geometry: isocontour of density from actual member nodes ----------
+  const DENSITY_SIGMA = 30;
+  const DENSITY_SELF_SIGMA = 30;
+  const DENSITY_SELF_WEIGHT = 0.52;
+  const DENSITY_THRESHOLD = 0.35;
+  const CONTOUR_CELL = 8;
+  const CONTOUR_SPACING = 13;
+  function nodeWorldDisplay(n, now) {
+    if (!state.growth || !n.entryPath) return { x: n.x, y: n.y };
+    const vis = nodeVisibility(n, now);
+    const path = n.entryPath, M = path.length;
+    const f = (1 - vis) * (M - 1);
+    const i0 = Math.floor(f), i1 = Math.min(M - 1, i0 + 1);
+    const fr = f - i0;
+    const p0 = path[i0], p1 = path[i1];
+    return { x: p0.x + (p1.x - p0.x) * fr, y: p0.y + (p1.y - p0.y) * fr };
+  }
+  function initBoundaries() {
+    assocs.forEach(function (n) {
+      n.memberFacts = neighbors.get(n.id).map(function (x) { return x.node; })
+        .filter(function (m) { return m.type === "fact"; });
+      n.boundaryLoops = [];
+    });
+  }
+  function fieldSources(n, now) {
+    const visSelf = state.growth ? nodeVisibility(n, now) : 1;
+    const src = [];
+    if (visSelf > 0.02) src.push({ x: n.x, y: n.y, w: DENSITY_SELF_WEIGHT * visSelf, s: DENSITY_SELF_SIGMA });
+    for (const m of n.memberFacts) {
+      const mv = state.growth ? nodeVisibility(m, now) : 1;
+      if (mv <= 0.02) continue;
+      const mp = nodeWorldDisplay(m, now);
+      src.push({ x: mp.x, y: mp.y, w: mv, s: DENSITY_SIGMA });
+    }
+    return src;
+  }
+  function densityOf(src, x, y) {
+    let f = 0;
+    for (let i = 0; i < src.length; i++) {
+      const s = src[i];
+      const dx = x - s.x, dy = y - s.y;
+      f += s.w * Math.exp(-(dx * dx + dy * dy) / (2 * s.s * s.s));
+    }
+    return f;
+  }
+  const MS_TABLE = [
+    [], [[3, 0]], [[0, 1]], [[3, 1]], [[1, 2]], [[3, 0], [1, 2]], [[0, 2]], [[3, 2]],
+    [[2, 3]], [[0, 2]], [[0, 1], [2, 3]], [[1, 2]], [[1, 3]], [[0, 1]], [[0, 3]], []
+  ];
+  function marchingLoops(src) {
+    if (!src.length) return [];
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (const s of src) {
+      const pad = s.s * 2.6;
+      minX = Math.min(minX, s.x - pad); maxX = Math.max(maxX, s.x + pad);
+      minY = Math.min(minY, s.y - pad); maxY = Math.max(maxY, s.y + pad);
+    }
+    const cell = CONTOUR_CELL;
+    const cols = Math.max(2, Math.ceil((maxX - minX) / cell));
+    const rows = Math.max(2, Math.ceil((maxY - minY) / cell));
+    const gw = cols + 1, gh = rows + 1;
+    const vals = new Float32Array(gw * gh);
+    for (let j = 0; j < gh; j++) {
+      const y = minY + j * cell;
+      for (let i = 0; i < gw; i++) {
+        vals[j * gw + i] = densityOf(src, minX + i * cell, y);
+      }
+    }
+    const thr = DENSITY_THRESHOLD;
+    const segs = [];
+    function edgePoint(e, i, j, a, b, c, d) {
+      const x0 = minX + i * cell, y0 = minY + j * cell;
+      const x1 = x0 + cell, y1 = y0 + cell;
+      function lerpV(p, q) { const den = q - p; return den === 0 ? 0.5 : clamp((thr - p) / den, 0, 1); }
+      let t;
+      if (e === 0) { t = lerpV(a, b); return { key: "H" + i + "_" + j, x: x0 + cell * t, y: y0 }; }
+      if (e === 1) { t = lerpV(b, c); return { key: "V" + (i + 1) + "_" + j, x: x1, y: y0 + cell * t }; }
+      if (e === 2) { t = lerpV(d, c); return { key: "H" + i + "_" + (j + 1), x: x0 + cell * t, y: y1 }; }
+      t = lerpV(a, d); return { key: "V" + i + "_" + j, x: x0, y: y0 + cell * t };
+    }
+    for (let j = 0; j < rows; j++) {
+      for (let i = 0; i < cols; i++) {
+        const a = vals[j * gw + i], b = vals[j * gw + i + 1];
+        const c = vals[(j + 1) * gw + i + 1], d = vals[(j + 1) * gw + i];
+        let kase = 0;
+        if (a >= thr) kase |= 1;
+        if (b >= thr) kase |= 2;
+        if (c >= thr) kase |= 4;
+        if (d >= thr) kase |= 8;
+        const pairs = MS_TABLE[kase];
+        for (let p = 0; p < pairs.length; p++) {
+          const e0 = pairs[p][0], e1 = pairs[p][1];
+          const p0 = edgePoint(e0, i, j, a, b, c, d);
+          const p1 = edgePoint(e1, i, j, a, b, c, d);
+          segs.push({ ka: p0.key, kb: p1.key, ax: p0.x, ay: p0.y, bx: p1.x, by: p1.y });
+        }
+      }
+    }
+    const keyMap = new Map();
+    segs.forEach(function (s, idx) {
+      if (!keyMap.has(s.ka)) keyMap.set(s.ka, []);
+      if (!keyMap.has(s.kb)) keyMap.set(s.kb, []);
+      keyMap.get(s.ka).push({ seg: idx, side: 0 });
+      keyMap.get(s.kb).push({ seg: idx, side: 1 });
+    });
+    const used = new Uint8Array(segs.length);
+    const loops = [];
+    for (let i = 0; i < segs.length; i++) {
+      if (used[i]) continue;
+      used[i] = 1;
+      const loop = [{ x: segs[i].ax, y: segs[i].ay }, { x: segs[i].bx, y: segs[i].by }];
+      const startKey = segs[i].ka;
+      let nextKey = segs[i].kb;
+      let guard = 0;
+      while (nextKey !== startKey && guard++ < segs.length + 4) {
+        const list = keyMap.get(nextKey) || [];
+        let hit = null;
+        for (let li = 0; li < list.length; li++) {
+          if (!used[list[li].seg]) { hit = list[li]; break; }
+        }
+        if (!hit) break;
+        used[hit.seg] = 1;
+        const s = segs[hit.seg];
+        if (hit.side === 0) { loop.push({ x: s.bx, y: s.by }); nextKey = s.kb; }
+        else { loop.push({ x: s.ax, y: s.ay }); nextKey = s.ka; }
+      }
+      if (loop.length >= 4) loops.push(loop);
+    }
+    return loops;
+  }
+  function resampleLoop(pts, spacing) {
+    const n = pts.length;
+    let total = 0;
+    const seglen = new Array(n);
+    for (let i = 0; i < n; i++) {
+      const a = pts[i], b = pts[(i + 1) % n];
+      const l = Math.hypot(b.x - a.x, b.y - a.y);
+      seglen[i] = l; total += l;
+    }
+    if (total < spacing * 2) return null;
+    const count = Math.max(8, Math.round(total / spacing));
+    const out = [];
+    let si = 0, cum = 0;
+    for (let i = 0; i < count; i++) {
+      const target = (i / count) * total;
+      while (si < n - 1 && cum + seglen[si] < target) { cum += seglen[si]; si++; }
+      const frac = seglen[si] > 0 ? clamp((target - cum) / seglen[si], 0, 1) : 0;
+      const a = pts[si], b = pts[(si + 1) % n];
+      out.push({ x: a.x + (b.x - a.x) * frac, y: a.y + (b.y - a.y) * frac });
+    }
+    return out;
+  }
+  function smoothLoop(loop, passes, factor) {
+    const N = loop.length;
+    for (let p = 0; p < passes; p++) {
+      const tmp = new Array(N);
+      for (let i = 0; i < N; i++) {
+        const a = loop[(i + N - 1) % N], c = loop[(i + 1) % N], cur = loop[i];
+        tmp[i] = {
+          x: cur.x + ((a.x + c.x) * 0.5 - cur.x) * factor,
+          y: cur.y + ((a.y + c.y) * 0.5 - cur.y) * factor,
+        };
+      }
+      for (let i = 0; i < N; i++) loop[i] = tmp[i];
+    }
+  }
+  function projectToLoop(p, loop, hint) {
+    const N = loop.length;
+    let best = null, bd = Infinity;
+    const W = 10;
+    for (let k = -W; k <= W; k++) {
+      const i = ((hint + k) % N + N) % N;
+      const a = loop[i], b = loop[(i + 1) % N];
+      const dx = b.x - a.x, dy = b.y - a.y;
+      const len2 = dx * dx + dy * dy || 1e-6;
+      const t = clamp(((p.x - a.x) * dx + (p.y - a.y) * dy) / len2, 0, 1);
+      const qx = a.x + dx * t, qy = a.y + dy * t;
+      const d = (p.x - qx) * (p.x - qx) + (p.y - qy) * (p.y - qy);
+      if (d < bd) { bd = d; best = { x: qx, y: qy }; }
+    }
+    return best || { x: p.x, y: p.y };
+  }
+  function loopCentroid(loop) {
+    let x = 0, y = 0;
+    for (let i = 0; i < loop.length; i++) { x += loop[i].x; y += loop[i].y; }
+    return { x: x / loop.length, y: y / loop.length };
+  }
+  function buildBoundaryLoops(n, now, dt) {
+    const fresh = [];
+    const raw = marchingLoops(fieldSources(n, now));
+    for (const lp of raw) {
+      const rs = resampleLoop(lp, CONTOUR_SPACING);
+      if (rs && rs.length >= 8) { smoothLoop(rs, 2, 0.2); fresh.push(rs); }
+    }
+    const prev = n.boundaryLoops || [];
+    const result = [];
+    const usedPrev = new Array(prev.length).fill(false);
+    for (let li = 0; li < fresh.length; li++) {
+      const target = fresh[li];
+      let out = target;
+      if (dt > 0 && prev.length === fresh.length) {
+        const c = loopCentroid(target);
+        let best = -1, bd = Infinity;
+        for (let pi = 0; pi < prev.length; pi++) {
+          if (usedPrev[pi]) continue;
+          const pc = loopCentroid(prev[pi]);
+          const d = (pc.x - c.x) * (pc.x - c.x) + (pc.y - c.y) * (pc.y - c.y);
+          if (d < bd) { bd = d; best = pi; }
+        }
+        if (best >= 0 && prev[best].length === target.length) {
+          usedPrev[best] = true;
+          const prevLoop = prev[best];
+          out = new Array(target.length);
+          for (let i = 0; i < target.length; i++) {
+            const p = prevLoop[i];
+            const v = flowVec(p.x, p.y, state.simTime);
+            out[i] = projectToLoop({ x: p.x + v.x * dt * 0.55, y: p.y + v.y * dt * 0.55 }, target, i);
+          }
+          smoothLoop(out, 1, 0.15);
+        }
+      }
+      result.push(out);
+    }
+    n.boundaryLoops = result;
+  }
+  function updateBoundaries(dt, now) {
+    for (const n of assocs) buildBoundaryLoops(n, now, dt);
+  }
 
   // ---------- camera ----------
   function computeBounds() {
@@ -572,12 +873,27 @@
     }
   }
   function focusCameraOn(n) {
-    const k = clamp(Math.max(1.7, state.cam.k * 1.6), 1.6, 2.4);
-    const desiredScreenX = state.w > 760 ? state.w * 0.40 : state.w * 0.5;
-    const desiredScreenY = state.w > 760 ? state.h * 0.5 : state.h * 0.34;
+    // local system focus: selected node + ALL 1-hop neighbors fit into the frame
+    const set = [n].concat(neighbors.get(n.id).map(function (x) { return x.node; }));
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    set.forEach(function (m) {
+      const pad = m.type === "fact" ? 52 : m.r * 1.8 + 40;
+      minX = Math.min(minX, m.x - pad); maxX = Math.max(maxX, m.x + pad);
+      minY = Math.min(minY, m.y - pad); maxY = Math.max(maxY, m.y + pad);
+    });
+    const b = {
+      cx: (minX + maxX) / 2, cy: (minY + maxY) / 2,
+      w: Math.max(160, maxX - minX), h: Math.max(110, maxY - minY),
+    };
+    const narrow = state.w <= 760;
+    const usableW = Math.max(280, narrow ? state.w - 48 : state.w - 400);
+    const usableH = Math.max(240, state.h - 180);
+    const k = clamp(Math.min(usableW / b.w, usableH / b.h), 0.40, 2.2);
+    const desiredScreenX = narrow ? state.w * 0.5 : (state.w - 330) * 0.5;
+    const desiredScreenY = narrow ? state.h * 0.34 : state.h * 0.5;
     state.camTarget.k = k;
-    state.camTarget.x = n.x - (desiredScreenX - state.w / 2) / k;
-    state.camTarget.y = n.y - (desiredScreenY - state.h / 2) / k;
+    state.camTarget.x = b.cx - (desiredScreenX - state.w / 2) / k;
+    state.camTarget.y = b.cy - (desiredScreenY - state.h / 2) / k;
   }
   function resize() {
     state.dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -618,32 +934,48 @@
     return (rel.has(a) && rel.has(b)) ? 0.72 : 0.10;
   }
 
-  // ---------- growth replay: memories drift in along the flow, filaments stream out ----------
+  // ---------- growth replay: memories travel along field trajectories before settling ----------
   function startGrowth() {
+    // precompute actual field trajectories from upstream to each node's anchor
+    nodes.forEach(function (n) {
+      const path = [];
+      let x = n.x, y = n.y;
+      path.push({ x: x, y: y });
+      const steps = 42, h = -0.032;
+      for (let i = 0; i < steps; i++) {
+        const st = rk4Step(x, y, state.simTime, h);
+        x = st.x; y = st.y;
+        path.push({ x: x, y: y });
+      }
+      path.reverse();
+      n.entryPath = path;
+    });
     const events = [];
     nodes.forEach(function (n) { events.push({ t: String(n.created_at || ""), rank: 0, ref: n }); });
     edgeGroups.forEach(function (g) { events.push({ t: String(g.createdAt || ""), rank: 1, ref: g }); });
     events.sort(function (a, b) { return a.t.localeCompare(b.t) || a.rank - b.rank; });
     const step = 7.2 / Math.max(1, events.length);
     events.forEach(function (ev, i) {
-      if (ev.rank === 0) ev.ref.start = i * step;
-      else ev.ref.start = i * step;
+      ev.ref.start = i * step;
     });
     // ensure edges only start once their endpoints are present
     edgeGroups.forEach(function (g) {
       g.start = Math.max(g.start, g.a.start + 0.35, g.b.start + 0.35);
     });
-    state.growth = { t0: performance.now(), end: events.length * step + 1.6 };
+    state.growth = { t0: performance.now(), end: events.length * step + 2.2 };
   }
   function nodeVisibility(n, now) {
     if (!state.growth) return 1;
     const t = (now - state.growth.t0) / 1000;
-    return easeOut(clamp((t - n.start) / 1.4, 0, 1));
+    const x = clamp((t - n.start) / 1.15, 0, 1);
+    const e = 1 - Math.pow(1 - x, 3);
+    return e;
   }
   function edgeVisibility(g, now) {
     if (!state.growth) return 1;
     const t = (now - state.growth.t0) / 1000;
-    return easeOut(clamp((t - g.start) / 1.1, 0, 1));
+    const x = clamp((t - g.start) / 1.0, 0, 1);
+    return 1 - Math.pow(1 - x, 3);
   }
 
   // ---------- drawing ----------
@@ -652,32 +984,38 @@
     ctx.fillRect(0, 0, state.w, state.h);
   }
 
-  function drawFlow(t, focusEmph) {
+  function drawTracers(t, focusEmph) {
     const dim = 1 - 0.55 * (1 - focusEmph);
-    ctx.save();
-    ctx.lineWidth = 0.9;
-    ctx.lineCap = "butt";
-    const steps = 46, stepLen = 15;
-    for (const sl of streamlines) {
-      const pts = [];
-      let x = sl.sx, y = sl.sy;
-      for (let i = 0; i < steps; i++) {
-        pts.push(toScreen(x, y));
-        const a = flowAngle(x, y, t);
-        x += Math.cos(a) * stepLen;
-        y += Math.sin(a) * stepLen;
+    const BUCKETS = 8;
+    const paths = [];
+    for (let k = 0; k < BUCKETS; k++) paths.push(new Path2D());
+    const margin = 70;
+    for (const tr of tracers) {
+      const nPts = tr.trail.length;
+      if (nPts < 2) continue;
+      const speedNorm = clamp(tr.speed / 48, 0.45, 1.7);
+      for (let i = 1; i < nPts; i++) {
+        const p0 = toScreen(tr.trail[i - 1].x, tr.trail[i - 1].y);
+        const p1 = toScreen(tr.trail[i].x, tr.trail[i].y);
+        if (Math.max(p0.x, p1.x) < -margin || Math.min(p0.x, p1.x) > state.w + margin ||
+            Math.max(p0.y, p1.y) < -margin || Math.min(p0.y, p1.y) > state.h + margin) continue;
+        const ageFrac = i / (nPts - 1); // 0 = oldest tail, 1 = head
+        const inten = clamp((0.26 + 0.74 * Math.pow(ageFrac, 0.9)) * (0.65 + 0.35 * speedNorm), 0, 1);
+        const k = Math.min(BUCKETS - 1, Math.floor(inten * BUCKETS));
+        const p = paths[k];
+        p.moveTo(p0.x, p0.y);
+        p.lineTo(p1.x, p1.y);
       }
-      ctx.beginPath();
-      for (let i = 0; i < pts.length; i++) {
-        if (i === 0) ctx.moveTo(pts[i].x, pts[i].y);
-        else ctx.lineTo(pts[i].x, pts[i].y);
-      }
-      ctx.setLineDash([sl.dash, sl.gap]);
-      ctx.lineDashOffset = -(t * sl.speed + sl.offset);
-      ctx.strokeStyle = ink(sl.alpha * dim);
-      ctx.stroke();
     }
-    ctx.setLineDash([]);
+    ctx.save();
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    for (let k = 0; k < BUCKETS; k++) {
+      const lv = (k + 0.5) / BUCKETS;
+      ctx.strokeStyle = ink((0.020 + 0.115 * lv) * dim);
+      ctx.lineWidth = 0.30 + 0.55 * lv;
+      ctx.stroke(paths[k]);
+    }
     ctx.restore();
   }
 
@@ -692,14 +1030,14 @@
     const segs = 22;
     const n = Math.max(1, Math.round(segs * frac));
     ctx.beginPath();
-    ctx.moveTo(c.ax, c.ay);
+    const p0 = quadAt(c, 0);
+    ctx.moveTo(p0.x, p0.y);
     for (let i = 1; i <= n; i++) {
       const p = quadAt(c, (i / n) * frac);
       ctx.lineTo(p.x, p.y);
     }
     ctx.stroke();
   }
-
   function drawEdges(t, now) {
     ctx.save();
     ctx.lineCap = "round";
@@ -710,66 +1048,27 @@
       const emph = g.emph;
       const c = curveFor(g);
       const aS = toScreen(c.ax, c.ay), cS = toScreen(c.cx, c.cy), bS = toScreen(c.bx, c.by);
-      const cSscreen = { ax: aS.x, ay: aS.y, cx: cS.x, cy: cS.y, bx: bS.x, by: bS.y };
+      const cs = { ax: aS.x, ay: aS.y, cx: cS.x, cy: cS.y, bx: bS.x, by: bS.y };
       const isAssocLink = !g.fact;
-      const base = (isAssocLink ? 0.34 : 0.30) * (0.18 + 0.82 * emph);
-      ctx.strokeStyle = ink(base * vis);
-      ctx.lineWidth = isAssocLink ? 1.0 : 0.8;
-      strokeQuadPartial(cSscreen, vis);
-
-      // steady current travelling along the filament (only on real edges)
-      if (state.animate && vis >= 0.98) {
-        const speed = 26 + (g.phase * 16);
-        ctx.setLineDash([10, 90]);
-        ctx.lineDashOffset = -(t * speed + g.phase * 140);
-        ctx.strokeStyle = ink((0.32 + 0.5 * emph) * emph);
-        ctx.lineWidth = 1.05;
-        strokeQuadPartial(cSscreen, 1);
-        ctx.setLineDash([]);
-      }
-
-      // qualifies: tiny counted ticks across the filament
-      if (g.kinds.indexOf("qualifies") !== -1 && vis >= 0.98) {
-        const ticks = isAssocLink ? 5 : 4;
-        ctx.strokeStyle = ink(0.46 * (0.2 + 0.8 * emph) * vis);
-        ctx.lineWidth = 0.8;
-        ctx.beginPath();
-        for (let i = 1; i <= ticks; i++) {
-          const p = quadAt(cSscreen, i / (ticks + 1));
-          const q = quadAt(cSscreen, Math.min(1, i / (ticks + 1) + 0.02));
-          let dx = q.x - p.x, dy = q.y - p.y;
-          const l = Math.hypot(dx, dy) || 1;
-          dx /= l; dy /= l;
-          ctx.moveTo(p.x - dy * 2.5, p.y + dx * 2.5);
-          ctx.lineTo(p.x + dy * 2.5, p.y - dx * 2.5);
-        }
-        ctx.stroke();
-      }
+      ctx.strokeStyle = ink((isAssocLink ? 0.62 : 0.48) * (0.22 + 0.78 * emph) * vis);
+      ctx.lineWidth = isAssocLink ? 1.15 : 0.9;
+      strokeQuadPartial(cs, vis);
     }
     ctx.restore();
   }
 
-  function associationPath(n, t, s, k) {
-    const segs = 84;
-    const pts = [];
-    const th = t * 0.22;
-    for (let i = 0; i <= segs; i++) {
-      const ang = (i / segs) * TAU;
-      const wob = 1
-        + 0.095 * Math.sin(3 * ang + n.phase + th)
-        + 0.055 * Math.sin(5 * ang - 0.65 * th + n.seed * 5)
-        + 0.038 * Math.sin(2 * ang + 0.4 * th + n.seed * 2.3)
-        + 0.022 * Math.sin(7 * ang + n.seed * 9 - 0.9 * th);
-      // warp by the shared vector field so the membrane rides the same current
-      const wx = n.x + Math.cos(ang) * n.r, wy = n.y + Math.sin(ang) * n.r;
-      const fd = flowDir(wx, wy, t);
-      const warp = Math.sin(t * 0.5 + n.phase + ang * 2) * 3.4;
-      const rr = n.r * wob * k;
-      const x = s.x + Math.cos(ang) * rr + fd.x * warp * k;
-      const y = s.y + Math.sin(ang) * rr + fd.y * warp * k;
-      pts.push({ x: x, y: y });
+  function associationScreenPaths(n) {
+    const out = [];
+    const loops = n.boundaryLoops || [];
+    for (const loop of loops) {
+      const pts = [];
+      for (const p of loop) {
+        const s = toScreen(p.x, p.y);
+        pts.push({ x: s.x, y: s.y });
+      }
+      if (pts.length >= 3) out.push(pts);
     }
-    return pts;
+    return out;
   }
   function tracePoly(pts) {
     ctx.beginPath();
@@ -777,82 +1076,72 @@
     for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
     ctx.closePath();
   }
+  function drawEntryTrail(n, now) {
+    if (!n.entryPath) return;
+    const vis = nodeVisibility(n, now);
+    const path = n.entryPath, M = path.length;
+    if (vis >= 1) return;
+    const f = (1 - vis) * (M - 1);
+    const start = Math.max(0, f - 11);
+    ctx.save();
+    ctx.beginPath();
+    let first = true;
+    for (let fi = start; fi <= f + 0.001; fi += 0.5) {
+      const idx = Math.min(M - 1, fi);
+      const i0 = Math.floor(idx), i1 = Math.min(M - 1, i0 + 1), fr = idx - i0;
+      const wx = path[i0].x + (path[i1].x - path[i0].x) * fr;
+      const wy = path[i0].y + (path[i1].y - path[i0].y) * fr;
+      const sp = toScreen(wx, wy);
+      if (first) { ctx.moveTo(sp.x, sp.y); first = false; } else ctx.lineTo(sp.x, sp.y);
+    }
+    ctx.strokeStyle = "rgba(237,237,237,0.16)";
+    ctx.lineWidth = 0.8;
+    ctx.lineCap = "round";
+    ctx.stroke();
+    ctx.restore();
+  }
 
   function drawAssociation(n, t, now) {
     const vis = nodeVisibility(n, now);
     if (vis <= 0.002) return;
-    const s = toScreen(n.x, n.y);
-    const k = state.cam.k;
     const emph = n.emph;
+    const loops = associationScreenPaths(n);
+    if (!loops.length) return;
+    const disp = nodeWorldDisplay(n, now);
+    const sAnchor = toScreen(n.x, n.y);
+    const sDisp = toScreen(disp.x, disp.y);
     ctx.save();
-    ctx.globalAlpha = vis;
-    const pts = associationPath(n, t, s, k);
-    // difference-fill: anything underneath (flow lines, crossing edges) inverts through the membrane
-    const fillVal = 242 * (0.18 + 0.82 * emph);
-    ctx.globalCompositeOperation = "difference";
-    tracePoly(pts);
-    ctx.fillStyle = gray(fillVal);
-    ctx.fill();
-    ctx.globalCompositeOperation = "source-over";
-
-    // interior growth rings drawn in black ink on the white body
-    const ringAlpha = (0.42 + 0.25 * emph);
-    for (let ring = 0; ring < 2; ring++) {
-      const scale = ring === 0 ? 0.72 : 0.42;
-      const inner = [];
-      for (let i = 0; i < pts.length; i++) {
-        const ang = (i / (pts.length - 1)) * TAU;
-        const wob = 1 + 0.06 * Math.sin(3 * ang + n.phase + t * 0.2 + ring) + 0.035 * Math.sin(5 * ang + n.seed * 5 - t * 0.16);
-        inner.push({ x: s.x + (pts[i].x - s.x) * scale * wob, y: s.y + (pts[i].y - s.y) * scale * wob });
-      }
-      tracePoly(inner);
-      ctx.strokeStyle = "rgba(7,7,7," + ringAlpha.toFixed(3) + ")";
+    if (state.growth && vis < 1) drawEntryTrail(n, now);
+    ctx.translate(sDisp.x - sAnchor.x, sDisp.y - sAnchor.y);
+    // monochrome outline + restrained translucent fill (no colour / rings / glow)
+    for (const pts of loops) {
+      tracePoly(pts);
+      ctx.fillStyle = "rgba(237,237,237," + (0.005 + 0.012 * emph).toFixed(3) + ")";
+      ctx.fill();
+      tracePoly(pts);
+      ctx.strokeStyle = "rgba(237,237,237," + (0.10 + 0.16 * emph).toFixed(3) + ")";
       ctx.lineWidth = 0.75;
       ctx.stroke();
     }
-    // nucleus
-    ctx.beginPath();
-    ctx.arc(s.x, s.y, Math.max(1.5, 2.4 * k), 0, TAU);
-    ctx.fillStyle = "rgba(7,7,7,.92)";
-    ctx.fill();
-    ctx.beginPath();
-    ctx.arc(s.x, s.y, Math.max(0.8, 1.1 * k), 0, TAU);
-    ctx.fillStyle = ink(0.95);
-    ctx.fill();
     ctx.restore();
   }
 
   function drawFact(n, t, now) {
     const vis = nodeVisibility(n, now);
     if (vis <= 0.002) return;
-    const s = toScreen(n.x, n.y);
+    const pos = nodeWorldDisplay(n, now);
+    const s = toScreen(pos.x, pos.y);
     const k = state.cam.k;
     const emph = n.emph;
     const isFocus = currentFocus() === n.id;
     const radius = n.r * k * (0.70 + 0.30 * emph) * (isFocus ? 1.35 : (state.hovered === n.id ? 1.18 : 1));
-    // growth arrival: facts stream in along the vector field before settling
-    let ox = 0, oy = 0;
-    if (vis < 1) {
-      const fd = flowDir(n.x, n.y, t);
-      const back = (1 - vis) * 150;
-      ox = -fd.x * back;
-      oy = -fd.y * back;
-    }
-    const x = s.x + ox, y = s.y + oy;
+    if (state.growth && vis < 1) drawEntryTrail(n, now);
     ctx.save();
-    ctx.globalAlpha = vis;
-    ctx.globalCompositeOperation = "difference";
+    ctx.globalAlpha = Math.min(1, 0.35 + 0.65 * vis);
     ctx.beginPath();
-    ctx.arc(x, y, Math.max(1.0, radius), 0, TAU);
+    ctx.arc(s.x, s.y, Math.max(1.0, radius), 0, TAU);
     ctx.fillStyle = gray(244 * (0.34 + 0.66 * emph));
     ctx.fill();
-    if (n.degree >= 3 || isFocus) {
-      ctx.beginPath();
-      ctx.arc(x, y, Math.max(1.0, radius) + 3.2, 0, TAU);
-      ctx.strokeStyle = gray(244 * (isFocus ? 0.75 : 0.34 * emph));
-      ctx.lineWidth = isFocus ? 1.0 : 0.65;
-      ctx.stroke();
-    }
     ctx.restore();
   }
 
@@ -878,21 +1167,26 @@
   }
 
   let lastNow = 0;
+  let lastFrameNow = 0;
   function render(now) {
     const dt = Math.min(0.05, Math.max(0.001, (now - lastNow) / 1000));
     lastNow = now;
+    lastFrameNow = now;
     const focusInfo = updateEmphases(dt);
 
-    // fixed-step physics
+    // fixed-step simulation: physics + persistent tracers; boundaries once per frame
     if (state.animate && !state.reduce) {
       state.acc += dt;
-      let steps = 0;
+      let steps = 0, simDt = 0;
       while (state.acc >= 1 / 60 && steps < 4) {
         state.simTime += 1 / 60;
         stepPhysics();
+        stepTracers(1 / 60);
+        simDt += 1 / 60;
         state.acc -= 1 / 60;
         steps++;
       }
+      if (simDt > 0) updateBoundaries(simDt, now);
       if (state.acc > 0.25) state.acc = 0;
     }
     const t = state.simTime;
@@ -911,10 +1205,11 @@
     state.cam.k += (state.camTarget.k - state.cam.k) * camEase;
 
     drawBackground();
-    drawFlow(t, focusStrength());
-    drawEdges(t, now);
-    assocs.forEach(function (n) { drawAssociation(n, t, now); });
-    facts.forEach(function (n) { drawFact(n, t, now); });
+    const only = state.only;
+    if (!only || only === "tracers") drawTracers(t, focusStrength());
+    if (!only || only === "edges") drawEdges(t, now);
+    if (!only || only === "assoc") assocs.forEach(function (n) { drawAssociation(n, t, now); });
+    if (!only || only === "facts") facts.forEach(function (n) { drawFact(n, t, now); });
 
     requestAnimationFrame(render);
   }
@@ -969,18 +1264,10 @@
     });
     let html = "";
     html += "<button class='d-close' id='d-close' type='button' aria-label='关闭'>×</button>";
-    html += "<div class='d-kicker'>" + n.idx + " · " + (isFact ? "Fact 记忆单元" : "Association 联想体") + "</div>";
     html += "<h2 class='d-title'>" + esc(nodeTitle(n)) + "</h2>";
     html += "<div class='d-topic'>" + esc(n.topic_name || "未分类") + "</div>";
     html += "<div class='d-body'>" + esc(n.content || "") + "</div>";
     html += "<div class='d-rule'></div>";
-    html += "<dl class='d-meta'>";
-    html += "<dt>created</dt><dd>" + esc(fmtDate(n.created_at)) + "</dd>";
-    if (n.happened_at) html += "<dt>happened</dt><dd>" + esc(fmtDate(n.happened_at)) + "</dd>";
-    html += "<dt>links</dt><dd>" + n.degree + "</dd>";
-    html += "</dl>";
-    html += "<div class='d-rule'></div>";
-    html += "<div class='d-section'>" + (isFact ? "Linked associations" : "Linked memories") + " · " + links.length + "</div>";
     html += "<div class='d-links'>";
     if (!links.length) html += "<div class='d-link-sub'>尚未参与任何联想</div>";
     links.forEach(function (l) {
@@ -1130,24 +1417,12 @@
     fitAll(false);
   });
 
-  // ---------- pointer: hover tooltip, click focus, drag pan, wheel zoom ----------
+  // ---------- pointer: hover tooltip, click focus; navigation is focus / back-to-full only ----------
   canvas.addEventListener("pointermove", function (ev) {
     state.pointer.sx = ev.clientX;
     state.pointer.sy = ev.clientY;
     const w = toWorld(ev.clientX, ev.clientY);
     state.pointer.wx = w.x; state.pointer.wy = w.y;
-    if (state.dragging && state.dragLast) {
-      const dx = ev.clientX - state.dragLast.x, dy = ev.clientY - state.dragLast.y;
-      if (Math.hypot(ev.clientX - state.dragStart.x, ev.clientY - state.dragStart.y) > 4) state.dragMoved = true;
-      state.cam.x -= dx / state.cam.k;
-      state.cam.y -= dy / state.cam.k;
-      state.camTarget.x = state.cam.x;
-      state.camTarget.y = state.cam.y;
-      state.dragLast = { x: ev.clientX, y: ev.clientY };
-      canvas.style.cursor = "grabbing";
-      hideTip();
-      return;
-    }
     const n = nodeAt(ev.clientX, ev.clientY);
     const nextHover = n ? n.id : null;
     if (nextHover !== state.hovered) {
@@ -1156,45 +1431,25 @@
     } else if (n) {
       showTip(n, ev.clientX, ev.clientY);
     }
-    canvas.style.cursor = n ? "pointer" : "grab";
-  });
-  canvas.addEventListener("pointerdown", function (ev) {
-    if (ev.button !== 0) return;
-    state.dragging = true;
-    state.dragMoved = false;
-    state.dragStart = { x: ev.clientX, y: ev.clientY };
-    state.dragLast = { x: ev.clientX, y: ev.clientY };
-    canvas.setPointerCapture(ev.pointerId);
+    canvas.style.cursor = n ? "pointer" : "default";
   });
   canvas.addEventListener("pointerup", function (ev) {
-    if (!state.dragging) return;
-    state.dragging = false;
-    canvas.style.cursor = "grab";
-    if (!state.dragMoved) {
-      const n = nodeAt(ev.clientX, ev.clientY);
-      if (n) selectNode(n.id); else if (state.selected) clearSelection();
-    }
+    if (ev.button !== 0) return;
+    const n = nodeAt(ev.clientX, ev.clientY);
+    if (n) selectNode(n.id); else if (state.selected) clearSelection();
   });
   canvas.addEventListener("pointerleave", function () {
     state.hovered = null;
     state.pointer.sx = -1;
     hideTip();
   });
-  canvas.addEventListener("wheel", function (ev) {
-    ev.preventDefault();
-    const factor = Math.exp(-ev.deltaY * 0.0012);
-    const before = toWorld(ev.clientX, ev.clientY);
-    const nextK = clamp(state.camTarget.k * factor, 0.28, 3.4);
-    state.camTarget.k = nextK;
-    const sx = (ev.clientX - state.w / 2) / nextK + state.camTarget.x;
-    const sy = (ev.clientY - state.h / 2) / nextK + state.camTarget.y;
-    state.camTarget.x += before.x - sx;
-    state.camTarget.y += before.y - sy;
-  }, { passive: false });
 
   // ---------- boot ----------
   resize();
   if (!REDUCED) warmPhysics(240);
+  for (let i = 0; i < 240; i++) stepTracers(1 / 60);
+  initBoundaries();
+  for (let i = 0; i < 24; i++) updateBoundaries(0.05, performance.now());
   lastNow = performance.now();
   if (!nodes.length) {
     emptyEl.hidden = false;
@@ -1208,9 +1463,17 @@
         detail.classList.add("open");
       }
     }
+    if (/#[^\s]*(\bstill\b)/.test(location.hash) || location.hash.indexOf("still") !== -1) {
+      state.animate = false;
+      btnFlow.classList.remove("on");
+      btnFlow.textContent = "Still";
+    }
     fitAll(true);
     if (state.selected) focusCameraOn(nodeById.get(state.selected));
-    canvas.style.cursor = "grab";
+    if (location.hash.indexOf("replay") !== -1) {
+      startGrowth();
+      btnReplay.classList.add("on");
+    }
     requestAnimationFrame(render);
   }
 })();

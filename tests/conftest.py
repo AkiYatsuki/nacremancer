@@ -8,6 +8,17 @@ from pathlib import Path
 
 import pytest
 
+from persona import EXAMPLE_PERSONA_DIR, clear_cache
+
+
+@pytest.fixture(autouse=True)
+def _use_example_persona(monkeypatch):
+    """Make tests deterministic and independent of the private persona/ dir."""
+    monkeypatch.setenv("NACRE_PERSONA", str(EXAMPLE_PERSONA_DIR))
+    clear_cache()
+    yield
+    clear_cache()
+
 
 @contextmanager
 def _fail_sqlite_insert(

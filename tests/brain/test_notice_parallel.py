@@ -98,7 +98,7 @@ class FromTurnsTest(unittest.TestCase):
         )
 
         self.assertEqual(
-            context.render_dialogue(), "User: older\nAni: reply\nUser: latest"
+            context.render_dialogue(), "User: older\nNova: reply\nUser: latest"
         )
         self.assertEqual(context.history, history)
         self.assertEqual(context.with_whom, "subj_user")

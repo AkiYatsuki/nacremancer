@@ -76,9 +76,9 @@ class RelationshipStateUpdateTest(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.relationship = Relationship(Path(self._tmp.name) / "rel.sqlite3")
-        self.relationship.upsert_subject(Subject(id="subj_ani", kind="agent"))
+        self.relationship.upsert_subject(Subject(id="subj_agent", kind="agent"))
         self.relationship.upsert_subject(Subject(id="subj_user", kind="human"))
-        self.relationship.create_record("subj_ani", "subj_user")
+        self.relationship.create_record("subj_agent", "subj_user")
 
     def tearDown(self) -> None:
         self.relationship.close()
@@ -88,7 +88,7 @@ class RelationshipStateUpdateTest(unittest.TestCase):
         return RelationshipState(
             self.relationship,
             target_id="subj_user",
-            owner_id="subj_ani",
+            owner_id="subj_agent",
             chat_fn=_FakeChat(content),
         )
 
@@ -100,7 +100,7 @@ class RelationshipStateUpdateTest(unittest.TestCase):
         state = RelationshipState(
             self.relationship,
             target_id="subj_user",
-            owner_id="subj_ani",
+            owner_id="subj_agent",
             chat_fn=fake,
         )
 
@@ -112,7 +112,7 @@ class RelationshipStateUpdateTest(unittest.TestCase):
             )
         )
 
-        record = self.relationship.get_record("subj_user", "subj_ani")
+        record = self.relationship.get_record("subj_user", "subj_agent")
         self.assertEqual(record.subjective_state.trust, 0.2)
         self.assertEqual(fake.calls[0]["format"], "json")
 
@@ -125,7 +125,7 @@ class RelationshipStateUpdateTest(unittest.TestCase):
         state = RelationshipState(
             self.relationship,
             target_id="subj_user",
-            owner_id="subj_ani",
+            owner_id="subj_agent",
             chat_fn=fake,
         )
 
@@ -137,7 +137,7 @@ class RelationshipStateUpdateTest(unittest.TestCase):
             )
         )
 
-        record = self.relationship.get_record("subj_user", "subj_ani")
+        record = self.relationship.get_record("subj_user", "subj_agent")
         friend = next((a for a in record.assessments if a.type_id == "friend"), None)
         self.assertIsNotNone(friend)
         self.assertEqual(friend.status, "active")
@@ -150,13 +150,13 @@ class RelationshipStateUpdateTest(unittest.TestCase):
         state = RelationshipState(
             self.relationship,
             target_id="subj_user",
-            owner_id="subj_ani",
+            owner_id="subj_agent",
             chat_fn=fake,
         )
 
         state.update(Context(scene="scene", dialogue={"User": "i like you"}))
 
-        record = self.relationship.get_record("subj_user", "subj_ani")
+        record = self.relationship.get_record("subj_user", "subj_agent")
         self.assertEqual(record.assessments, [])
 
     def test_abstaining_model_writes_nothing(self):
@@ -164,7 +164,7 @@ class RelationshipStateUpdateTest(unittest.TestCase):
 
         state.update(Context(scene="scene", dialogue={"User": "hi"}))
 
-        record = self.relationship.get_record("subj_user", "subj_ani")
+        record = self.relationship.get_record("subj_user", "subj_agent")
         self.assertIsNone(record.subjective_state.trust)
 
     def test_model_failure_is_swallowed(self):
@@ -174,13 +174,13 @@ class RelationshipStateUpdateTest(unittest.TestCase):
         state = RelationshipState(
             self.relationship,
             target_id="subj_user",
-            owner_id="subj_ani",
+            owner_id="subj_agent",
             chat_fn=boom,
         )
 
         state.update(Context(scene="scene", dialogue={"User": "hi"}))
 
-        record = self.relationship.get_record("subj_user", "subj_ani")
+        record = self.relationship.get_record("subj_user", "subj_agent")
         self.assertIsNone(record.subjective_state.trust)
 
 

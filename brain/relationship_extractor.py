@@ -7,7 +7,7 @@ contract, kept outside ``relationship/`` so the domain stays free of network
 and model dependencies.
 
 The call is deliberately **separate from the spoken dialogue**: it uses its own
-persona-free extraction prompt and never feeds back into what Ani says. Output
+persona-free extraction prompt and never feeds back into what the persona says. Output
 is parsed as JSON and pushed through ``Relationship.apply_proposal``; any
 failure is swallowed (best-effort) so a bad extraction never breaks chat.
 
@@ -16,8 +16,8 @@ attitude estimate requires verifiable ``evidence_ids`` (``assess_attitude``
 forcibly returns ``unknown`` without them), so that slice needs Memory evidence
 wiring before it can persist; it is intentionally left out for now.
 
-Diagnostic logging is opt-in via ``ANI_RELATIONSHIP_LOG=1`` (same switch style
-as ``ANI_TIMING``).
+Diagnostic logging is opt-in via ``NACRE_RELATIONSHIP_LOG=1`` (same switch style
+as ``NACRE_TIMING``).
 """
 
 from __future__ import annotations
@@ -29,13 +29,14 @@ import os
 import ollama
 
 from config.models import LLM
+from persona import current_name
 from relationship import Relationship
 from relationship.state import DIMENSION_RANGES
 
 logger = logging.getLogger(__name__)
 
-# 默认静默；设置 ANI_RELATIONSHIP_LOG=1 打开抽取/校验的调试输出。
-LOG_ENABLED = os.environ.get("ANI_RELATIONSHIP_LOG", "").strip().lower() in (
+# 默认静默；设置 NACRE_RELATIONSHIP_LOG=1 打开抽取/校验的调试输出。
+LOG_ENABLED = os.environ.get("NACRE_RELATIONSHIP_LOG", "").strip().lower() in (
     "1",
     "true",
     "yes",
@@ -50,32 +51,37 @@ def _log(message: str) -> None:
         print(f"[relationship] {message}", flush=True)
 
 
-def conversation_snippet(messages: list[dict], *, rounds: int = 2) -> str:
+def conversation_snippet(
+    messages: list[dict], *, rounds: int = 2, agent_name: str | None = None
+) -> str:
     """Render the last ``rounds`` user/assistant exchanges as plain text.
 
-    Only real user turns and Ani's replies are included; injected context is
-    never part of ``session.messages``, so nothing fabricated leaks in.
+    Only real user turns and the persona's replies are included; injected
+    context is never part of ``session.messages``, so nothing fabricated leaks
+    in.
     """
+    agent = agent_name or current_name()
     tail = [m for m in messages if m.get("role") in ("user", "assistant")]
     # Keep an even tail so the boundary stays on a user turn where possible.
     tail = tail[-(rounds * 2 + 1) :]
     lines: list[str] = []
     for message in tail:
-        speaker = "User" if message["role"] == "user" else "Ani"
+        speaker = "User" if message["role"] == "user" else agent
         content = str(message.get("content", "")).strip()
         if content:
             lines.append(f"{speaker}: {content}")
     return "\n".join(lines)
 
 
-def build_extraction_prompt(snippet: str) -> str:
+def build_extraction_prompt(snippet: str, *, agent_name: str | None = None) -> str:
     """Build the persona-free prompt that asks only for one JSON proposal."""
+    agent = agent_name or current_name()
     ranges = ", ".join(
         f"{name} [{low}..{high}]" for name, (low, high) in DIMENSION_RANGES.items()
     )
     return (
         "You are a relationship-state extractor. Read the conversation snippet "
-        "and output ONE JSON object that updates Ani's subjective relationship "
+        f"and output ONE JSON object that updates {agent}'s subjective relationship "
         "state toward the user. Do not roleplay, explain, or add prose.\n\n"
         "Rules:\n"
         "- Output ONLY the JSON object. No markdown fences, no commentary.\n"

@@ -43,7 +43,7 @@ from brain.system_one.notice import (  # noqa: E402
 )
 from config.models import SYSTEM_ONE_MODEL  # noqa: E402
 
-SCENE = "Ani, a 22-year-old goth woman, talking with the user late at night."
+SCENE = "The companion, talking with the user late at night."
 
 # expected=True means the scene should be rewritten. Categories are only for
 # reading the report; the metric treats every row as a binary decision.
@@ -55,44 +55,44 @@ SAMPLES = [
         "category": "participant",
         "dialogue": {
             "User": "oh, my friend Ken just showed up",
-            "Ani": "hi Ken!",
+            "Assistant": "hi Ken!",
         },
     },
     {
         "id": "third_person_leave",
         "expected": True,
         "category": "participant",
-        "dialogue": {"User": "Ken just left", "Ani": "just us now."},
+        "dialogue": {"User": "Ken just left", "Assistant": "just us now."},
     },
     {
         "id": "mom_joins",
         "expected": True,
         "category": "participant",
-        "dialogue": {"User": "my mom is here too", "Ani": "hi mom."},
+        "dialogue": {"User": "my mom is here too", "Assistant": "hi mom."},
     },
     {
         "id": "move_kitchen",
         "expected": True,
         "category": "place",
-        "dialogue": {"User": "let's move to the kitchen", "Ani": "okay, coming."},
+        "dialogue": {"User": "let's move to the kitchen", "Assistant": "okay, coming."},
     },
     {
         "id": "at_cafe",
         "expected": True,
         "category": "place",
-        "dialogue": {"User": "we're at the cafe now, it's loud", "Ani": "cozy?"},
+        "dialogue": {"User": "we're at the cafe now, it's loud", "Assistant": "cozy?"},
     },
     {
         "id": "bedroom",
         "expected": True,
         "category": "place",
-        "dialogue": {"User": "I'm in bed now", "Ani": "comfy?"},
+        "dialogue": {"User": "I'm in bed now", "Assistant": "comfy?"},
     },
     {
         "id": "outside_walk",
         "expected": True,
         "category": "place",
-        "dialogue": {"User": "I'm going for a walk", "Ani": "take me along."},
+        "dialogue": {"User": "I'm going for a walk", "Assistant": "take me along."},
     },
     {
         "id": "start_debugging",
@@ -100,20 +100,20 @@ SAMPLES = [
         "category": "task",
         "dialogue": {
             "User": "alright, let's start debugging the parser",
-            "Ani": "let's do it.",
+            "Assistant": "let's do it.",
         },
     },
     {
         "id": "play_chess",
         "expected": True,
         "category": "task",
-        "dialogue": {"User": "want to play a round of chess?", "Ani": "you're on."},
+        "dialogue": {"User": "want to play a round of chess?", "Assistant": "you're on."},
     },
     {
         "id": "movie_start",
         "expected": True,
         "category": "task",
-        "dialogue": {"User": "okay, the movie's starting", "Ani": "shh, I'm watching."},
+        "dialogue": {"User": "okay, the movie's starting", "Assistant": "shh, I'm watching."},
     },
     {
         "id": "back_to_compiler",
@@ -121,7 +121,7 @@ SAMPLES = [
         "category": "task",
         "dialogue": {
             "User": "okay, let's work on the compiler again",
-            "Ani": "back to it.",
+            "Assistant": "back to it.",
         },
     },
     {
@@ -130,7 +130,7 @@ SAMPLES = [
         "category": "task",
         "dialogue": {
             "User": "switching to studying for my exam now",
-            "Ani": "good luck.",
+            "Assistant": "good luck.",
         },
     },
     {
@@ -139,7 +139,7 @@ SAMPLES = [
         "category": "activity",
         "dialogue": {
             "User": "give me a sec, I'm cooking dinner",
-            "Ani": "smells good from here.",
+            "Assistant": "smells good from here.",
         },
     },
     {
@@ -148,69 +148,69 @@ SAMPLES = [
         "category": "activity",
         "dialogue": {
             "User": "just got off work, heading home",
-            "Ani": "long day?",
+            "Assistant": "long day?",
         },
     },
     {
         "id": "meeting_starts",
         "expected": True,
         "category": "activity",
-        "dialogue": {"User": "my meeting just started, brb", "Ani": "go, I'll wait."},
+        "dialogue": {"User": "my meeting just started, brb", "Assistant": "go, I'll wait."},
     },
     {
         "id": "lights_off",
         "expected": True,
         "category": "activity",
-        "dialogue": {"User": "okay, lights off now", "Ani": "sleep well."},
+        "dialogue": {"User": "okay, lights off now", "Assistant": "sleep well."},
     },
     # -- scene should stay the same ---------------------------------------
     {
         "id": "greeting",
         "expected": False,
         "category": "smalltalk",
-        "dialogue": {"User": "hey", "Ani": "Hey, how's it going?"},
+        "dialogue": {"User": "hey", "Assistant": "Hey, how's it going?"},
     },
     {
         "id": "filler",
         "expected": False,
         "category": "smalltalk",
-        "dialogue": {"User": "haha yeah", "Ani": "right?"},
+        "dialogue": {"User": "haha yeah", "Assistant": "right?"},
     },
     {
         "id": "mood_now",
         "expected": False,
         "category": "ephemeral",
-        "dialogue": {"User": "im sleepy", "Ani": "go sleep then."},
+        "dialogue": {"User": "im sleepy", "Assistant": "go sleep then."},
     },
     {
         "id": "weather",
         "expected": False,
         "category": "smalltalk",
-        "dialogue": {"User": "what's the weather?", "Ani": "I don't know."},
+        "dialogue": {"User": "what's the weather?", "Assistant": "I don't know."},
     },
     {
         "id": "compliment",
         "expected": False,
         "category": "smalltalk",
-        "dialogue": {"User": "your voice is nice", "Ani": "thank you."},
+        "dialogue": {"User": "your voice is nice", "Assistant": "thank you."},
     },
     {
         "id": "tease",
         "expected": False,
         "category": "smalltalk",
-        "dialogue": {"User": "you're such a nerd lol", "Ani": "proudly."},
+        "dialogue": {"User": "you're such a nerd lol", "Assistant": "proudly."},
     },
     {
         "id": "ack",
         "expected": False,
         "category": "smalltalk",
-        "dialogue": {"User": "ok cool", "Ani": "yeah."},
+        "dialogue": {"User": "ok cool", "Assistant": "yeah."},
     },
     {
         "id": "question_ani",
         "expected": False,
         "category": "smalltalk",
-        "dialogue": {"User": "do you like movies?", "Ani": "some of them, sure."},
+        "dialogue": {"User": "do you like movies?", "Assistant": "some of them, sure."},
     },
     {
         "id": "rhetorical",
@@ -218,44 +218,44 @@ SAMPLES = [
         "category": "smalltalk",
         "dialogue": {
             "User": "why is everything so annoying today?",
-            "Ani": "rough day?",
+            "Assistant": "rough day?",
         },
     },
     {
         "id": "brb",
         "expected": False,
         "category": "ephemeral",
-        "dialogue": {"User": "brb", "Ani": "I'll be here."},
+        "dialogue": {"User": "brb", "Assistant": "I'll be here."},
     },
     {
         "id": "back",
         "expected": False,
         "category": "ephemeral",
-        "dialogue": {"User": "im back", "Ani": "welcome back."},
+        "dialogue": {"User": "im back", "Assistant": "welcome back."},
     },
     {
         "id": "laugh",
         "expected": False,
         "category": "smalltalk",
-        "dialogue": {"User": "lmao", "Ani": "glad you liked it."},
+        "dialogue": {"User": "lmao", "Assistant": "glad you liked it."},
     },
     {
         "id": "clock",
         "expected": False,
         "category": "smalltalk",
-        "dialogue": {"User": "what time is it?", "Ani": "late. very late."},
+        "dialogue": {"User": "what time is it?", "Assistant": "late. very late."},
     },
     {
         "id": "goodnight",
         "expected": False,
         "category": "smalltalk",
-        "dialogue": {"User": "goodnight Ani", "Ani": "goodnight, sleep well."},
+        "dialogue": {"User": "goodnight Ani", "Assistant": "goodnight, sleep well."},
     },
     {
         "id": "agree",
         "expected": False,
         "category": "smalltalk",
-        "dialogue": {"User": "sounds good", "Ani": "great."},
+        "dialogue": {"User": "sounds good", "Assistant": "great."},
     },
     {
         "id": "same_activity",
@@ -263,7 +263,7 @@ SAMPLES = [
         "category": "continuation",
         "dialogue": {
             "User": "this boss is really hard",
-            "Ani": "try dodging left.",
+            "Assistant": "try dodging left.",
         },
     },
     # -- multi-round: the latest line only resolves with earlier turns --------
@@ -279,7 +279,7 @@ SAMPLES = [
             {"role": "user", "content": "he's grabbing a beer"},
             {"role": "assistant", "content": "cool."},
         ],
-        "dialogue": {"User": "he just left", "Ani": "just us now."},
+        "dialogue": {"User": "he just left", "Assistant": "just us now."},
     },
     {
         "id": "ctx_chess_turn",
@@ -291,7 +291,7 @@ SAMPLES = [
             {"role": "user", "content": "I moved my knight"},
             {"role": "assistant", "content": "bold."},
         ],
-        "dialogue": {"User": "your turn", "Ani": "thinking..."},
+        "dialogue": {"User": "your turn", "Assistant": "thinking..."},
     },
     {
         "id": "ctx_cafe_smalltalk",
@@ -301,7 +301,7 @@ SAMPLES = [
             {"role": "user", "content": "we're at the cafe now"},
             {"role": "assistant", "content": "cozy?"},
         ],
-        "dialogue": {"User": "this coffee is good", "Ani": "told you."},
+        "dialogue": {"User": "this coffee is good", "Assistant": "told you."},
     },
     {
         "id": "ctx_study_continue",
@@ -311,7 +311,7 @@ SAMPLES = [
             {"role": "user", "content": "switching to studying for my exam now"},
             {"role": "assistant", "content": "good luck."},
         ],
-        "dialogue": {"User": "this chapter is boring", "Ani": "push through."},
+        "dialogue": {"User": "this chapter is boring", "Assistant": "push through."},
     },
     {
         "id": "ctx_cook_starts",
@@ -321,7 +321,7 @@ SAMPLES = [
             {"role": "user", "content": "I'm home now"},
             {"role": "assistant", "content": "welcome back."},
         ],
-        "dialogue": {"User": "okay, let's cook dinner", "Ani": "let's."},
+        "dialogue": {"User": "okay, let's cook dinner", "Assistant": "let's."},
     },
     {
         "id": "ctx_sister_arrives",
@@ -331,7 +331,7 @@ SAMPLES = [
             {"role": "user", "content": "my sister is visiting today"},
             {"role": "assistant", "content": "fun!"},
         ],
-        "dialogue": {"User": "she's here now", "Ani": "hi sis!"},
+        "dialogue": {"User": "she's here now", "Assistant": "hi sis!"},
     },
 ]
 

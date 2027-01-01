@@ -163,7 +163,7 @@ _HTML_TEMPLATE = r"""<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Ani · Memory Atlas</title>
+<title>Nacremancer · Memory Atlas</title>
 <style>
 :root{
   color-scheme:dark;

@@ -251,10 +251,10 @@ class CompanionTest(unittest.TestCase):
         with patch.dict(os.environ, {}, clear=True):
             self.assertFalse(ephemeral_session_enabled())
         for raw in ("0", "false", "NO", " off "):
-            with patch.dict(os.environ, {"ANI_MEMORY_WRITE": raw}, clear=True):
+            with patch.dict(os.environ, {"NACRE_MEMORY_WRITE": raw}, clear=True):
                 self.assertTrue(ephemeral_session_enabled())
         for raw in ("1", "true", "yes", "on"):
-            with patch.dict(os.environ, {"ANI_MEMORY_WRITE": raw}, clear=True):
+            with patch.dict(os.environ, {"NACRE_MEMORY_WRITE": raw}, clear=True):
                 self.assertFalse(ephemeral_session_enabled())
 
     def test_ephemeral_skips_notice_memory_and_relationship_writes(self):

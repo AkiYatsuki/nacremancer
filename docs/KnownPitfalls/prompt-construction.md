@@ -82,7 +82,7 @@ by the model API, currently empty.
 Both currently live hardcoded in `chat.py` and both mention Ani, which hides the
 difference:
 
-- `persona/ani-core.md` → shared **Ani Core** identity/character; `persona/chat-mode.md` → chat output contract; `persona/dream-mode.md` → dream cognition contract.
+- persona `core.md` → identity/character; `prompts/chat-mode.md` (or persona `chat-mode.md`) → chat output contract; `prompts/dream-mode.md` (or persona `dream-mode.md`) → dream cognition contract.
 - `SCENE` → **objective scene**, input to System One.
 
 They belong to different modules with different owners. Keep them separate.

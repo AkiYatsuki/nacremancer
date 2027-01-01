@@ -47,7 +47,7 @@ from brain.system_one.notice import (  # noqa: E402
 )
 from config.models import LLM, SYSTEM_ONE_MODEL  # noqa: E402
 
-SCENE = "Ani, a 22-year-old goth woman, talking with the user late at night."
+SCENE = "The companion, talking with the user late at night."
 
 # expected=True means Ani should keep it. Categories are only for reading the
 # report; the metric treats every row as a binary decision.
@@ -59,7 +59,7 @@ SAMPLES = [
         "category": "event",
         "dialogue": {
             "User": "I just moved to Berlin for a new backend job. I start Monday.",
-            "Ani": "That is a huge change. How do you feel about it?",
+            "Assistant": "That is a huge change. How do you feel about it?",
         },
     },
     {
@@ -68,7 +68,7 @@ SAMPLES = [
         "category": "preference",
         "dialogue": {
             "User": "I love jazz, especially Coltrane.",
-            "Ani": "Good taste. I'll keep that in mind.",
+            "Assistant": "Good taste. I'll keep that in mind.",
         },
     },
     {
@@ -77,14 +77,14 @@ SAMPLES = [
         "category": "fact",
         "dialogue": {
             "User": "By the way, my name is Yuki.",
-            "Ani": "Nice to meet you properly, Yuki.",
+            "Assistant": "Nice to meet you properly, Yuki.",
         },
     },
     {
         "id": "birthday",
         "expected": True,
         "category": "fact",
-        "dialogue": {"User": "My birthday is March 3rd.", "Ani": "I'll remember that."},
+        "dialogue": {"User": "My birthday is March 3rd.", "Assistant": "I'll remember that."},
     },
     {
         "id": "pet",
@@ -92,7 +92,7 @@ SAMPLES = [
         "category": "fact",
         "dialogue": {
             "User": "I adopted a cat named Mochi last week.",
-            "Ani": "Mochi is such a cute name.",
+            "Assistant": "Mochi is such a cute name.",
         },
     },
     {
@@ -101,7 +101,7 @@ SAMPLES = [
         "category": "fact",
         "dialogue": {
             "User": "I was diagnosed with asthma last month.",
-            "Ani": "That sounds scary. Are you managing it okay?",
+            "Assistant": "That sounds scary. Are you managing it okay?",
         },
     },
     {
@@ -110,7 +110,7 @@ SAMPLES = [
         "category": "event",
         "dialogue": {
             "User": "I broke up with my girlfriend yesterday.",
-            "Ani": "I'm sorry. That must hurt.",
+            "Assistant": "I'm sorry. That must hurt.",
         },
     },
     {
@@ -119,7 +119,7 @@ SAMPLES = [
         "category": "plan",
         "dialogue": {
             "User": "I'm traveling to Kyoto next week.",
-            "Ani": "Kyoto is lovely. Business or fun?",
+            "Assistant": "Kyoto is lovely. Business or fun?",
         },
     },
     {
@@ -128,7 +128,7 @@ SAMPLES = [
         "category": "promise",
         "dialogue": {
             "User": "I'll send you the draft tomorrow, promise.",
-            "Ani": "I'll hold you to that.",
+            "Assistant": "I'll hold you to that.",
         },
     },
     {
@@ -137,7 +137,7 @@ SAMPLES = [
         "category": "goal",
         "dialogue": {
             "User": "I want to learn Rust this year.",
-            "Ani": "Ambitious. Start with the borrow checker.",
+            "Assistant": "Ambitious. Start with the borrow checker.",
         },
     },
     {
@@ -146,7 +146,7 @@ SAMPLES = [
         "category": "fact",
         "dialogue": {
             "User": "I'm allergic to peanuts, so no Thai food for me.",
-            "Ani": "Noted, I'll avoid suggesting it.",
+            "Assistant": "Noted, I'll avoid suggesting it.",
         },
     },
     {
@@ -155,7 +155,7 @@ SAMPLES = [
         "category": "event",
         "dialogue": {
             "User": "My sister just had a baby girl.",
-            "Ani": "Congratulations! You're an uncle now.",
+            "Assistant": "Congratulations! You're an uncle now.",
         },
     },
     {
@@ -164,7 +164,7 @@ SAMPLES = [
         "category": "event",
         "dialogue": {
             "User": "I got laid off today. I don't know what to do.",
-            "Ani": "That's rough. Do you want to talk it through?",
+            "Assistant": "That's rough. Do you want to talk it through?",
         },
     },
     {
@@ -173,7 +173,7 @@ SAMPLES = [
         "category": "plan",
         "dialogue": {
             "User": "I'm moving to Osaka in April for work.",
-            "Ani": "A big move. Have you found a place yet?",
+            "Assistant": "A big move. Have you found a place yet?",
         },
     },
     {
@@ -182,7 +182,7 @@ SAMPLES = [
         "category": "project",
         "dialogue": {
             "User": "I'm building a small compiler in my free time.",
-            "Ani": "That sounds like a fun rabbit hole.",
+            "Assistant": "That sounds like a fun rabbit hole.",
         },
     },
     {
@@ -191,7 +191,7 @@ SAMPLES = [
         "category": "fact",
         "dialogue": {
             "User": "I'm terrified of deep water, can't even swim.",
-            "Ani": "Fair. We can stay on the shore.",
+            "Assistant": "Fair. We can stay on the shore.",
         },
     },
     {
@@ -200,7 +200,7 @@ SAMPLES = [
         "category": "fact",
         "dialogue": {
             "User": "I work night shifts at the hospital.",
-            "Ani": "So you're nocturnal like me.",
+            "Assistant": "So you're nocturnal like me.",
         },
     },
     {
@@ -209,7 +209,7 @@ SAMPLES = [
         "category": "fact",
         "dialogue": {
             "User": "Our anniversary is June 12th.",
-            "Ani": "I'll try to remember that.",
+            "Assistant": "I'll try to remember that.",
         },
     },
     # -- should not remember ----------------------------------------------
@@ -217,25 +217,25 @@ SAMPLES = [
         "id": "greeting",
         "expected": False,
         "category": "smalltalk",
-        "dialogue": {"User": "hey", "Ani": "Hey, how's it going?"},
+        "dialogue": {"User": "hey", "Assistant": "Hey, how's it going?"},
     },
     {
         "id": "weather",
         "expected": False,
         "category": "smalltalk",
-        "dialogue": {"User": "what's the weather?", "Ani": "I don't know."},
+        "dialogue": {"User": "what's the weather?", "Assistant": "I don't know."},
     },
     {
         "id": "filler",
         "expected": False,
         "category": "smalltalk",
-        "dialogue": {"User": "haha yeah", "Ani": "right?"},
+        "dialogue": {"User": "haha yeah", "Assistant": "right?"},
     },
     {
         "id": "mood_now",
         "expected": False,
         "category": "ephemeral",
-        "dialogue": {"User": "im sleepy", "Ani": "go sleep then."},
+        "dialogue": {"User": "im sleepy", "Assistant": "go sleep then."},
     },
     {
         "id": "rhetorical",
@@ -243,68 +243,68 @@ SAMPLES = [
         "category": "smalltalk",
         "dialogue": {
             "User": "why is everything so annoying today?",
-            "Ani": "rough day?",
+            "Assistant": "rough day?",
         },
     },
     {
         "id": "tease",
         "expected": False,
         "category": "smalltalk",
-        "dialogue": {"User": "you're such a nerd lol", "Ani": "proudly."},
+        "dialogue": {"User": "you're such a nerd lol", "Assistant": "proudly."},
     },
     {
         "id": "ack",
         "expected": False,
         "category": "smalltalk",
-        "dialogue": {"User": "ok cool", "Ani": "yeah."},
+        "dialogue": {"User": "ok cool", "Assistant": "yeah."},
     },
     {
         "id": "clock",
         "expected": False,
         "category": "smalltalk",
-        "dialogue": {"User": "what time is it?", "Ani": "late. very late."},
+        "dialogue": {"User": "what time is it?", "Assistant": "late. very late."},
     },
     {
         "id": "goodnight",
         "expected": False,
         "category": "smalltalk",
-        "dialogue": {"User": "goodnight Ani", "Ani": "goodnight, sleep well."},
+        "dialogue": {"User": "goodnight Ani", "Assistant": "goodnight, sleep well."},
     },
     {
         "id": "battery",
         "expected": False,
         "category": "ephemeral",
-        "dialogue": {"User": "my phone is at 3 percent", "Ani": "plug it in."},
+        "dialogue": {"User": "my phone is at 3 percent", "Assistant": "plug it in."},
     },
     {
         "id": "brb",
         "expected": False,
         "category": "ephemeral",
-        "dialogue": {"User": "brb", "Ani": "I'll be here."},
+        "dialogue": {"User": "brb", "Assistant": "I'll be here."},
     },
     {
         "id": "back",
         "expected": False,
         "category": "smalltalk",
-        "dialogue": {"User": "im back", "Ani": "welcome back."},
+        "dialogue": {"User": "im back", "Assistant": "welcome back."},
     },
     {
         "id": "compliment",
         "expected": False,
         "category": "smalltalk",
-        "dialogue": {"User": "your voice is nice", "Ani": "thank you."},
+        "dialogue": {"User": "your voice is nice", "Assistant": "thank you."},
     },
     {
         "id": "laugh",
         "expected": False,
         "category": "smalltalk",
-        "dialogue": {"User": "lmao", "Ani": "glad you liked it."},
+        "dialogue": {"User": "lmao", "Assistant": "glad you liked it."},
     },
     {
         "id": "question",
         "expected": False,
         "category": "smalltalk",
-        "dialogue": {"User": "do you like movies?", "Ani": "some of them, sure."},
+        "dialogue": {"User": "do you like movies?", "Assistant": "some of them, sure."},
     },
     {
         "id": "now_doing",
@@ -312,7 +312,7 @@ SAMPLES = [
         "category": "ephemeral",
         "dialogue": {
             "User": "what are you doing right now?",
-            "Ani": "just lying in bed, talking to you.",
+            "Assistant": "just lying in bed, talking to you.",
         },
     },
 ]
@@ -327,7 +327,7 @@ FRESH_SAMPLES = [
         "category": "event",
         "dialogue": {
             "User": "I got promoted to team lead at work today.",
-            "Ani": "That's a big step. Are you happy about it?",
+            "Assistant": "That's a big step. Are you happy about it?",
         },
     },
     {
@@ -336,7 +336,7 @@ FRESH_SAMPLES = [
         "category": "event",
         "dialogue": {
             "User": "We adopted a puppy from the shelter yesterday. His name is Biscuit.",
-            "Ani": "Biscuit is an excellent name.",
+            "Assistant": "Biscuit is an excellent name.",
         },
     },
     {
@@ -345,7 +345,7 @@ FRESH_SAMPLES = [
         "category": "event",
         "dialogue": {
             "User": "My grandmother passed away this morning.",
-            "Ani": "I'm so sorry. Take whatever time you need.",
+            "Assistant": "I'm so sorry. Take whatever time you need.",
         },
     },
     {
@@ -354,7 +354,7 @@ FRESH_SAMPLES = [
         "category": "event",
         "dialogue": {
             "User": "I graduated from university this weekend.",
-            "Ani": "Congratulations! That's years of work.",
+            "Assistant": "Congratulations! That's years of work.",
         },
     },
     {
@@ -363,7 +363,7 @@ FRESH_SAMPLES = [
         "category": "fact",
         "dialogue": {
             "User": "I live in Lisbon now, by the way.",
-            "Ani": "Lisbon sounds lovely.",
+            "Assistant": "Lisbon sounds lovely.",
         },
     },
     {
@@ -372,7 +372,7 @@ FRESH_SAMPLES = [
         "category": "fact",
         "dialogue": {
             "User": "I was born in Chengdu.",
-            "Ani": "That explains your taste in spicy food.",
+            "Assistant": "That explains your taste in spicy food.",
         },
     },
     {
@@ -381,7 +381,7 @@ FRESH_SAMPLES = [
         "category": "fact",
         "dialogue": {
             "User": "My dog's name is Tofu and he's a corgi.",
-            "Ani": "Tofu the corgi. Perfect.",
+            "Assistant": "Tofu the corgi. Perfect.",
         },
     },
     {
@@ -390,7 +390,7 @@ FRESH_SAMPLES = [
         "category": "fact",
         "dialogue": {
             "User": "I'm fluent in Spanish.",
-            "Ani": "Nice, I'll have to practice with you.",
+            "Assistant": "Nice, I'll have to practice with you.",
         },
     },
     {
@@ -399,7 +399,7 @@ FRESH_SAMPLES = [
         "category": "fact",
         "dialogue": {
             "User": "I take insulin every morning.",
-            "Ani": "Good to know. I'll remember that.",
+            "Assistant": "Good to know. I'll remember that.",
         },
     },
     {
@@ -408,7 +408,7 @@ FRESH_SAMPLES = [
         "category": "fact",
         "dialogue": {
             "User": "I'm blood type O negative, in case that matters later.",
-            "Ani": "Noted.",
+            "Assistant": "Noted.",
         },
     },
     {
@@ -417,7 +417,7 @@ FRESH_SAMPLES = [
         "category": "fact",
         "dialogue": {
             "User": "My roommate's name is Priya.",
-            "Ani": "Tell Priya I said hi.",
+            "Assistant": "Tell Priya I said hi.",
         },
     },
     {
@@ -426,7 +426,7 @@ FRESH_SAMPLES = [
         "category": "fact",
         "dialogue": {
             "User": "I'm a morning person, I usually wake up at five.",
-            "Ani": "Five is ambitious.",
+            "Assistant": "Five is ambitious.",
         },
     },
     {
@@ -435,7 +435,7 @@ FRESH_SAMPLES = [
         "category": "preference",
         "dialogue": {
             "User": "I can't stand country music, but I love ambient.",
-            "Ani": "Ambient is a good late-night choice.",
+            "Assistant": "Ambient is a good late-night choice.",
         },
     },
     {
@@ -444,7 +444,7 @@ FRESH_SAMPLES = [
         "category": "plan",
         "dialogue": {
             "User": "I have a job interview at Google next Friday.",
-            "Ani": "Good luck. Want to practice?",
+            "Assistant": "Good luck. Want to practice?",
         },
     },
     {
@@ -453,7 +453,7 @@ FRESH_SAMPLES = [
         "category": "plan",
         "dialogue": {
             "User": "We're going camping in Hokkaido in August.",
-            "Ani": "That sounds like a great trip.",
+            "Assistant": "That sounds like a great trip.",
         },
     },
     {
@@ -462,7 +462,7 @@ FRESH_SAMPLES = [
         "category": "promise",
         "dialogue": {
             "User": "I promise I'll call you after my shift.",
-            "Ani": "I'll be here.",
+            "Assistant": "I'll be here.",
         },
     },
     {
@@ -471,7 +471,7 @@ FRESH_SAMPLES = [
         "category": "project",
         "dialogue": {
             "User": "I'm making a small roguelike game in Godot.",
-            "Ani": "That's a fun project.",
+            "Assistant": "That's a fun project.",
         },
     },
     {
@@ -480,7 +480,7 @@ FRESH_SAMPLES = [
         "category": "goal",
         "dialogue": {
             "User": "I want to get JLPT N2 this year.",
-            "Ani": "That's a clear goal.",
+            "Assistant": "That's a clear goal.",
         },
     },
     # -- should not remember -----------------------------------------------
@@ -488,7 +488,7 @@ FRESH_SAMPLES = [
         "id": "fresh_sleepy",
         "expected": False,
         "category": "ephemeral",
-        "dialogue": {"User": "im so tired lol", "Ani": "long day?"},
+        "dialogue": {"User": "im so tired lol", "Assistant": "long day?"},
     },
     {
         "id": "fresh_hungry",
@@ -496,32 +496,32 @@ FRESH_SAMPLES = [
         "category": "ephemeral",
         "dialogue": {
             "User": "I'm starving, gonna grab food.",
-            "Ani": "Go eat something.",
+            "Assistant": "Go eat something.",
         },
     },
     {
         "id": "fresh_dishes",
         "expected": False,
         "category": "ephemeral",
-        "dialogue": {"User": "brb washing dishes", "Ani": "ok."},
+        "dialogue": {"User": "brb washing dishes", "Assistant": "ok."},
     },
     {
         "id": "fresh_laptop_battery",
         "expected": False,
         "category": "ephemeral",
-        "dialogue": {"User": "my laptop is at 5 percent", "Ani": "find a charger."},
+        "dialogue": {"User": "my laptop is at 5 percent", "Assistant": "find a charger."},
     },
     {
         "id": "fresh_morning_hi",
         "expected": False,
         "category": "smalltalk",
-        "dialogue": {"User": "morning", "Ani": "morning."},
+        "dialogue": {"User": "morning", "Assistant": "morning."},
     },
     {
         "id": "fresh_how_are_you",
         "expected": False,
         "category": "smalltalk",
-        "dialogue": {"User": "how are you?", "Ani": "good, you?"},
+        "dialogue": {"User": "how are you?", "Assistant": "good, you?"},
     },
     {
         "id": "fresh_haha",
@@ -529,62 +529,62 @@ FRESH_SAMPLES = [
         "category": "smalltalk",
         "dialogue": {
             "User": "hahaha that's hilarious",
-            "Ani": "glad I could help.",
+            "Assistant": "glad I could help.",
         },
     },
     {
         "id": "fresh_thanks",
         "expected": False,
         "category": "smalltalk",
-        "dialogue": {"User": "thanks for that", "Ani": "anytime."},
+        "dialogue": {"User": "thanks for that", "Assistant": "anytime."},
     },
     {
         "id": "fresh_cold",
         "expected": False,
         "category": "smalltalk",
-        "dialogue": {"User": "is it cold outside?", "Ani": "I can't tell."},
+        "dialogue": {"User": "is it cold outside?", "Assistant": "I can't tell."},
     },
     {
         "id": "fresh_dramatic",
         "expected": False,
         "category": "smalltalk",
-        "dialogue": {"User": "you're so dramatic", "Ani": "only a little."},
+        "dialogue": {"User": "you're so dramatic", "Assistant": "only a little."},
     },
     {
         "id": "fresh_yeah_true",
         "expected": False,
         "category": "smalltalk",
-        "dialogue": {"User": "yeah true", "Ani": "right?"},
+        "dialogue": {"User": "yeah true", "Assistant": "right?"},
     },
     {
         "id": "fresh_night",
         "expected": False,
         "category": "smalltalk",
-        "dialogue": {"User": "night night", "Ani": "sleep well."},
+        "dialogue": {"User": "night night", "Assistant": "sleep well."},
     },
     {
         "id": "fresh_dune",
         "expected": False,
         "category": "smalltalk",
-        "dialogue": {"User": "have you seen Dune?", "Ani": "not yet."},
+        "dialogue": {"User": "have you seen Dune?", "Assistant": "not yet."},
     },
     {
         "id": "fresh_mondays",
         "expected": False,
         "category": "smalltalk",
-        "dialogue": {"User": "why do Mondays exist?", "Ani": "good question."},
+        "dialogue": {"User": "why do Mondays exist?", "Assistant": "good question."},
     },
     {
         "id": "fresh_smart",
         "expected": False,
         "category": "smalltalk",
-        "dialogue": {"User": "you're pretty smart", "Ani": "thanks."},
+        "dialogue": {"User": "you're pretty smart", "Assistant": "thanks."},
     },
     {
         "id": "fresh_back",
         "expected": False,
         "category": "smalltalk",
-        "dialogue": {"User": "back", "Ani": "welcome back."},
+        "dialogue": {"User": "back", "Assistant": "welcome back."},
     },
 ]
 

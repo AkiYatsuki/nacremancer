@@ -80,7 +80,7 @@ The server has `OLLAMA_NUM_PARALLEL=2`.
   window-wide gate kept passing stale facts.
 
 **Decision.** Notice defaults to one model call at a time
-(`ANI_NOTICE_MAX_WORKERS=1`) and yields to the reply between lanes (`before_lane`
+(`NACRE_NOTICE_MAX_WORKERS=1`) and yields to the reply between lanes (`before_lane`
 waits on `_chat_idle`). So notice never _starts_ a call while the reply is
 generating; worst case the reply waits for one in-flight notice request.
 
@@ -119,7 +119,7 @@ high-water policy in `session/history.py` keeps that rare).
    stop its TTS stream (close the ws). Not implemented; today audio queues.
 2. **Notice throughput.** To run notice lanes in parallel without starving the
    reply, raise `OLLAMA_NUM_PARALLEL` (e.g. ≥4) and set
-   `ANI_NOTICE_MAX_WORKERS` to `N-1`, or give notice a smaller model.
+   `NACRE_NOTICE_MAX_WORKERS` to `N-1`, or give notice a smaller model.
 3. **Audio backlog.** Replies play strictly in turn order with no cap; rapid
    turns buffer in memory. A cap belongs here if bursts matter.
 4. **Notice starvation under fast chat.** The yield gate means a rapid back-and-

@@ -46,7 +46,7 @@ class TestBuildPrompt:
         prompt = build_summary_prompt(TRANSCRIPT)
 
         assert "User: let's make pasta" in prompt
-        assert "Ani: only if you don't burn the garlic again" in prompt
+        assert "Nova: only if you don't burn the garlic again" in prompt
 
     def test_blank_turns_are_skipped(self):
         prompt = build_summary_prompt(
@@ -54,7 +54,7 @@ class TestBuildPrompt:
         )
 
         assert "User:" not in prompt
-        assert "Ani: hi" in prompt
+        assert "Nova: hi" in prompt
 
     def test_long_transcripts_keep_the_tail_at_a_line_boundary(self):
         transcript = [

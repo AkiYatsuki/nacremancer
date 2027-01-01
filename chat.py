@@ -6,6 +6,7 @@ this file only owns the terminal loop and process-level lifecycle. On session en
 """
 
 import argparse
+import os
 import sys
 
 from debug_log import configure as configure_debug
@@ -34,7 +35,18 @@ def main(argv: list[str] | None = None) -> None:
             "nor relationship."
         ),
     )
+    parser.add_argument(
+        "--persona",
+        metavar="PATH",
+        help=(
+            "Persona directory or Markdown file to use for this run "
+            "(overrides NACRE_PERSONA)."
+        ),
+    )
     args = parser.parse_args(argv)
+
+    if args.persona:
+        os.environ["NACRE_PERSONA"] = args.persona
 
     log_path = configure_debug()
     if log_path is not None:

@@ -19,6 +19,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Protocol
 
+from persona import current_persona
+
 from .models import DreamState, Node
 from .operations import attach_sources, create_association, revise_association
 from .recall import recall
@@ -35,10 +37,6 @@ DEFAULT_MAX_SEARCH_RESULTS = 10
 DEFAULT_NO_PROGRESS_LIMIT = 2
 DEFAULT_SESSION_BATCH_SIZE = 4
 CONTINUITY_TOPICS = ("session_scene", "session_summary")
-
-_PERSONA_DIR = Path(__file__).resolve().parents[2] / "persona"
-_ANI_CORE_PATH = _PERSONA_DIR / "ani-core.md"
-_DREAM_MODE_PATH = _PERSONA_DIR / "dream-mode.md"
 
 _ACTIONS = {
     "search_nodes",
@@ -153,25 +151,11 @@ class DreamModel(Protocol):
         """Return a DreamAction (or action dict) for the next step."""
 
 
-def _read_persona_file(path: Path) -> str:
-    try:
-        return path.read_text(encoding="utf-8").strip()
-    except OSError:
-        return ""
-
-
-def _load_ani_core() -> str:
-    return _read_persona_file(_ANI_CORE_PATH)
-
-
-def _load_dream_mode() -> str:
-    return _read_persona_file(_DREAM_MODE_PATH)
-
-
 def build_dream_system_prompt(persona: str | None = None) -> str:
-    """Shared Ani Core + Dream Mode contract (loaded from persona files)."""
-    core = _load_ani_core() if persona is None else persona.strip()
-    dream_mode = _load_dream_mode()
+    """Shared persona core + dream contract (loaded from the persona module)."""
+    configured = current_persona()
+    core = configured.core if persona is None else persona.strip()
+    dream_mode = configured.dream_mode
     parts = [part for part in (core, dream_mode) if part]
     return "\n\n".join(parts) + ("\n" if parts else "")
 

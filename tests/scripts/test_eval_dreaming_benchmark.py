@@ -93,7 +93,7 @@ def test_claude_cli_chat_passes_ani_system_prompt_and_history():
     response = chat(
         model="ignored-by-adapter",
         messages=[
-            {"role": "system", "content": "ANI_CORE_SENTINEL"},
+            {"role": "system", "content": "NACRE_CORE_SENTINEL"},
             {"role": "user", "content": "seed user message"},
             {"role": "assistant", "content": '{"action": "search_nodes"}'},
             {"role": "user", "content": '{"type": "action_result"}'},
@@ -103,7 +103,7 @@ def test_claude_cli_chat_passes_ani_system_prompt_and_history():
 
     assert "--system-prompt" in captured["cmd"]
     system_index = captured["cmd"].index("--system-prompt")
-    assert captured["cmd"][system_index + 1] == "ANI_CORE_SENTINEL"
+    assert captured["cmd"][system_index + 1] == "NACRE_CORE_SENTINEL"
     assert "--tools" in captured["cmd"]
     assert "" in captured["cmd"]
     assert "seed user message" in captured["input"]

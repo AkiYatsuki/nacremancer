@@ -45,7 +45,7 @@ from brain.system_one.notice import (  # noqa: E402
 )
 from config.models import LLM  # noqa: E402
 
-SCENE = "Ani, a 22-year-old goth woman, talking with the user late at night."
+SCENE = "The companion, talking with the user late at night."
 WITH_WHOM = "subj_user"
 # Companion builds history from the previous ``NOTICE_ROUNDS - 1`` rounds
 # (NOTICE_ROUNDS = 3), i.e. the four messages before the current turn.

@@ -11,6 +11,7 @@ from ollama import SystemOneScoreAnswer, chat, systemone
 from brain.memory import Memory, topic_candidates_block
 from brain.relationship_extractor import extract_json
 from config.models import LLM, SYSTEM_ONE_MODEL
+from persona import current_name
 from relationship import Relationship
 from relationship.registry import REGISTRY
 from relationship.state import DIMENSION_RANGES
@@ -176,7 +177,7 @@ class Context:
             if role == "user":
                 dialogue["User"] = str(turn.get("content", "")).strip()
             elif role == "assistant":
-                dialogue["Ani"] = str(turn.get("content", "")).strip()
+                dialogue[current_name()] = str(turn.get("content", "")).strip()
         return cls(
             scene=scene,
             dialogue=dialogue,
@@ -265,14 +266,19 @@ def build_score_question(name: str, criteria: Sequence[str]) -> dict[str, Any]:
     return {
         "type": "score",
         "instructions": (
-            f"Based on the provided context, should Ani update her "
+            f"Based on the provided context, should {current_name()} update their "
             f"{name} state? Rate how much this dialogue is worth updating."
         ),
         "criteria": list(criteria),
     }
 
 
-_SPEAKERS = {"user": "User", "assistant": "Ani"}
+def _speaker_label(role: str) -> str:
+    if role == "user":
+        return "User"
+    if role == "assistant":
+        return current_name()
+    return role.title() or "?"
 
 
 def _freeze_turns(
@@ -292,8 +298,6 @@ def _dialogue_turns(
             continue
         key = speaker.strip().lower()
         role = "user" if key in ("user", "you") else "assistant"
-        if key not in ("user", "you", "ani", "assistant"):
-            role = key or "assistant"
         turns.append({"role": role, "content": text})
     return tuple(turns)
 
@@ -335,7 +339,7 @@ def _render_turns(turns: Sequence[Mapping[str, Any]]) -> str:
         if not text:
             continue
         role = str(turn.get("role", "")).strip().lower()
-        lines.append(f"{_SPEAKERS.get(role, role.title() or '?')}: {text}")
+        lines.append(f"{_speaker_label(role)}: {text}")
     return "\n".join(lines)
 
 
@@ -380,18 +384,19 @@ def build_memory_prompt(
             '"decision": "contradict" and write the new fact without rewriting '
             "the old memory.\n\n"
         )
+    agent = current_name()
     return (
-        "You keep Ani's long-term memory about the user and Ani herself.\n\n"
-        "Keep at most one thing Ani should recall later:\n"
+        f"You keep {agent}'s long-term memory about the user and {agent} herself.\n\n"
+        f"Keep at most one thing {agent} should recall later:\n"
         "- a fact the user states about themselves (name, birthday, allergy, pet, job, routine)\n"
         "- a preference or dislike\n"
         "- a plan or promise\n"
         "- an ongoing project\n"
-        "- a meaningful event or emotional experience of the user or of Ani\n\n"
+        f"- a meaningful event or emotional experience of the user or of {agent}\n\n"
         "Ignore greetings, small talk, filler, transient moods, jokes, and facts "
-        "that Ani should not keep. Do not invent details.\n\n"
+        f"that {agent} should not keep. Do not invent details.\n\n"
         'Write "content" as one short third-person sentence naming the actual '
-        'subject, e.g. "User loves jazz, especially Coltrane." or "Ani felt '
+        f'subject, e.g. "User loves jazz, especially Coltrane." or "{agent} felt '
         'overwhelmed after learning she is a creation." If nothing qualifies, '
         "content is null.\n\n"
         'Set "topic" to a short title for the memory, prefixed with one fitting '
@@ -431,7 +436,7 @@ def build_memory_prompt(
         + "Use HISTORY only to resolve references\n"
         + "and understand the current message.\n\n"
         + "Do not re-extract facts from HISTORY.\n\n"
-        + "Do not treat Ani's replies as evidence of facts about the user.\n\n"
+        + f"Do not treat {agent}'s replies as evidence of facts about the user.\n\n"
         + 'If CURRENT TURN has nothing worth recording, set "decision": "abstain" '
         "and content null.\n"
         + 'If CURRENT TURN contains a new fact, set "decision": "new".\n'
@@ -506,19 +511,20 @@ def _covered(content: str, known: Sequence[str]) -> bool:
 
 
 def build_scene_prompt(context: Context) -> str:
-    """Ani-specific scene prompt that decides AND rewrites in one call.
+    """Persona-aware scene prompt that decides AND rewrites in one call.
 
     A companion tracks "what is happening now", not user facts (memory) and not
     inferred traits/mood. ``update`` is grounded in present, stated changes only,
     and the rewritten scene is returned in the same JSON so one call does both.
     """
+    agent = current_name()
     dialogue = context.render_dialogue() or "(empty)"
     current = context.scene.strip() or "(unknown)"
     previous = _render_previous(context.previous, skip_scene=context.scene)
     previous_block = f"Previous state:\n{previous}\n\n" if previous else ""
     return (
-        "You maintain Ani's current scene: ONE short sentence describing what is "
-        "going on RIGHT NOW and who Ani is talking to. Ani is a companion, so the "
+        f"You maintain {agent}'s current scene: ONE short sentence describing what is "
+        f"going on RIGHT NOW and who {agent} is talking to. {agent} is a companion, so the "
         "scene is about the present interaction, not the user's biography.\n\n"
         "Update the scene when the latest line changes what is happening now or "
         "next in this interaction: someone new joins or leaves, the place changes, "
@@ -558,7 +564,7 @@ def build_scene_prompt(context: Context) -> str:
 
 
 def parse_scene_proposal(raw: str | dict[str, Any]) -> str | None:
-    """Return the rewritten scene, or ``None`` when Ani should not update.
+    """Return the rewritten scene, or ``None`` when the persona should not update.
 
     Honours an optional ``update`` flag (default ``True`` for back-compat): when
     it is false, or ``scene``/``description`` is null/blank, treat the scene as
@@ -754,6 +760,7 @@ def build_relationship_prompt(context: Context) -> str:
     most propose them as ``candidate``. Evidence ids and confirmations are never
     requested here; the domain rejects proposals it cannot verify.
     """
+    agent = current_name()
     dialogue = context.render_dialogue() or "(empty)"
     previous = _render_previous(context.previous, skip_scene=context.scene)
     previous_block = f"Current relationship state:\n{previous}\n\n" if previous else ""
@@ -762,15 +769,15 @@ def build_relationship_prompt(context: Context) -> str:
     )
     types = ", ".join(sorted(REGISTRY))
     return (
-        "You maintain Ani's impression of her relationship with the user. Read the "
+        f"You maintain {agent}'s impression of their relationship with the user. Read the "
         "conversation and output ONE JSON object describing only what changed. Do "
         "not roleplay, explain, or add prose.\n\n"
-        "Ani's own feelings (subjective dimensions), allowed names and ranges: "
+        f"{agent}'s own feelings (subjective dimensions), allowed names and ranges: "
         + ranges
         + ". Include a dimension only when the dialogue gives evidence for it.\n\n"
         f"Relationship types: {types}. Update an assessment when the dialogue "
         "changes what kind of relationship this is:\n"
-        "- status 'candidate': Ani thinks it might be this type but nothing is "
+        f"- status 'candidate': {agent} thinks it might be this type but nothing is "
         "established yet.\n"
         "- status 'active': only 'friend' may become active from behaviour alone; "
         "use basis 'behavioral_inference'. Types that require mutual explicit "

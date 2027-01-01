@@ -1,8 +1,8 @@
 """Small fixed benchmark comparing Dreaming models on the same prompt.
 
 Every run uses a temporary SQLite store; ``data/`` is never read or written.
-The prompt is always the same Ani Core (``persona/ani-core.md``) + Dream Mode
-(``persona/dream-mode.md``)
+The prompt is always the same active persona core + Dream Mode
+(``prompts/dream-mode.md`` or the persona's override)
 prompt built by ``brain.memory.dreaming``. Only the model changes.
 
 Run from the repo root::
@@ -290,7 +290,7 @@ class OpenAICompatChat:
 class ClaudeCliChat:
     """Chat adapter that calls the local ``claude -p`` CLI as a cloud model.
 
-    The Ani Core + Dream Mode system message is passed through
+    The persona core + Dream Mode system message is passed through
     ``--system-prompt`` and the remaining history is flattened with explicit
     role labels. Tools are disabled so the model only replies with text.
     """

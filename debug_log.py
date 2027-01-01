@@ -1,16 +1,16 @@
 """Runtime debug trace that never contaminates the conversation output.
 
-Ani's spoken lines are printed to **stdout** (``tag_formatting`` and the
-``print("Ani:", ...)`` in ``chat.py`` / ``runtime/companion.py``). Debug records are
+The persona's spoken lines are printed to **stdout** (``tag_formatting`` and
+the ``print("<persona>:", ...)`` in ``chat.py`` / ``runtime/companion.py``). Debug records are
 written to a **file** so a timestamp can never splice into a half-printed
 sentence. Enable it with::
 
-    ANI_DEBUG=1 python chat.py
-    ANI_DEBUG=1 ANI_DEBUG_STDERR=1 python chat.py   # mirror to stderr too
-    ANI_DEBUG=1 ANI_DEBUG_PATH=/tmp/ani.log python chat.py
+    NACRE_DEBUG=1 python chat.py
+    NACRE_DEBUG=1 NACRE_DEBUG_STDERR=1 python chat.py   # mirror to stderr too
+    NACRE_DEBUG=1 NACRE_DEBUG_PATH=/tmp/nacre.log python chat.py
 
-The default log is ``logs/ani-<pid>-<timestamp>.log`` (gitignored). Read it
-live with ``tail -f logs/ani-*.log`` while the companion runs.
+The default log is ``logs/nacre-<pid>-<timestamp>.log`` (gitignored). Read it
+live with ``tail -f logs/nacre-*.log`` while the companion runs.
 
 Only records from this project's loggers are kept, so ``ollama`` / ``httpx``
 debug noise never floods the trace.
@@ -26,10 +26,10 @@ from pathlib import Path
 
 _TRUE = {"1", "true", "yes", "on"}
 
-ENABLED = os.environ.get("ANI_DEBUG", "").strip().lower() in _TRUE
-MIRROR_STDERR = os.environ.get("ANI_DEBUG_STDERR", "").strip().lower() in _TRUE
+ENABLED = os.environ.get("NACRE_DEBUG", "").strip().lower() in _TRUE
+MIRROR_STDERR = os.environ.get("NACRE_DEBUG_STDERR", "").strip().lower() in _TRUE
 
-_LOG_DIR = Path(os.environ.get("ANI_DEBUG_DIR", "logs"))
+_LOG_DIR = Path(os.environ.get("NACRE_DEBUG_DIR", "logs"))
 _FORMAT = "%(asctime)s.%(msecs)03d %(levelname)-5s %(name)s | %(message)s"
 _DATEFMT = "%H:%M:%S"
 
@@ -50,13 +50,13 @@ _log_path: Path | None = None
 
 def _default_path() -> Path:
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    return _LOG_DIR / f"ani-{os.getpid()}-{stamp}.log"
+    return _LOG_DIR / f"nacre-{os.getpid()}-{stamp}.log"
 
 
 def configure() -> Path | None:
     """Attach the trace handlers once. Returns the log path, or ``None``.
 
-    Safe to call when ``ANI_DEBUG`` is off: it does nothing and returns ``None``.
+    Safe to call when ``NACRE_DEBUG`` is off: it does nothing and returns ``None``.
     """
     global _configured, _log_path
     if not ENABLED:
@@ -64,7 +64,7 @@ def configure() -> Path | None:
     if _configured:
         return _log_path
 
-    _log_path = Path(os.environ.get("ANI_DEBUG_PATH") or _default_path())
+    _log_path = Path(os.environ.get("NACRE_DEBUG_PATH") or _default_path())
     formatter = logging.Formatter(_FORMAT, datefmt=_DATEFMT)
 
     try:

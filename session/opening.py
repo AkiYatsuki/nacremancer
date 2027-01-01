@@ -13,39 +13,23 @@ from __future__ import annotations
 from datetime import datetime
 from pathlib import Path
 
-PERSONA_DIR = Path(__file__).resolve().parent.parent / "persona"
-ANI_CORE_PATH = PERSONA_DIR / "ani-core.md"
-CHAT_MODE_PATH = PERSONA_DIR / "chat-mode.md"
-DREAM_MODE_PATH = PERSONA_DIR / "dream-mode.md"
-
-
-def _read_persona_file(path: Path) -> str:
-    try:
-        return path.read_text(encoding="utf-8").strip()
-    except OSError:
-        return ""
+from persona import load_persona as load_persona_config
 
 
 def load_persona(path: Path | str | None = None) -> str:
     """Read the conversation character card used as ``messages[0]``.
 
-    The card is composed from shared Ani Core identity plus the chat-only
-    output contract. Dreaming loads the same Ani Core with Dream Mode instead.
+    The card is the active persona's core profile plus its chat output
+    contract. Dreaming uses the same persona with the dream contract instead.
     """
-    if path is not None:
-        return Path(path).read_text(encoding="utf-8")
-    parts = [
-        _read_persona_file(ANI_CORE_PATH),
-        _read_persona_file(CHAT_MODE_PATH),
-    ]
-    return "\n\n".join(part for part in parts if part) + "\n"
+    return load_persona_config(path).chat_card
 
 
 def _build_previous_session(scene: str | None, summary: str | None) -> str:
     """Render how the last session ended, or ``""`` when nothing is known.
 
-    The block is labelled as Ani's own memory so the model can use it without
-    inventing a past (the persona's output contract allows exactly this).
+    The block is labelled as the persona's own memory so the model can use it
+    without inventing a past (the persona's output contract allows exactly this).
     """
     scene = (scene or "").strip()
     summary = (summary or "").strip()

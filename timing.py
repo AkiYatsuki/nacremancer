@@ -1,11 +1,11 @@
 """调试时间线：默认静默。
 
 输出优先级：
-1. 开了 ``ANI_DEBUG``：写进 trace 文件（logger ``timing``），终端保持只有对白；
-2. 只开了 ``ANI_TIMING``：写 stderr（保留旧的单独计时用法）；
+1. 开了 ``NACRE_DEBUG``：写进 trace 文件（logger ``timing``），终端保持只有对白；
+2. 只开了 ``NACRE_TIMING``：写 stderr（保留旧的单独计时用法）；
 3. 都没开：什么都不做。
 
-这样 ``ANI_TIMING`` 不再需要和 ``ANI_DEBUG`` 一起开，也不会再干扰对白。
+这样 ``NACRE_TIMING`` 不再需要和 ``NACRE_DEBUG`` 一起开，也不会再干扰对白。
 """
 
 import logging
@@ -13,7 +13,7 @@ import os
 import sys
 import time
 
-ENABLED = os.environ.get("ANI_TIMING", "").strip().lower() in (
+ENABLED = os.environ.get("NACRE_TIMING", "").strip().lower() in (
     "1",
     "true",
     "yes",
@@ -35,7 +35,7 @@ def stamp(label: str, since: float | None = None) -> None:
         return
     elapsed = time.perf_counter() - (_T0 if since is None else since)
     message = f"[{elapsed:7.3f}s] {label}"
-    # ANI_DEBUG on: the trace file owns timing, so the terminal stays clean.
+    # NACRE_DEBUG on: the trace file owns timing, so the terminal stays clean.
     if _logger.isEnabledFor(logging.DEBUG):
         _logger.debug(message)
         return

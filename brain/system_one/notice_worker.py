@@ -4,7 +4,7 @@ Notice calls the same local model as the reply. Run one state's model call at
 a time by default and yield while the reply is generating, so notice never
 starves the next reply (measured: concurrent notice requests push reply
 first-token latency from ~0.15s to ~2.4s for one extra request in flight and
-~6.9s for three). Raise ANI_NOTICE_MAX_WORKERS only together with
+~6.9s for three). Raise NACRE_NOTICE_MAX_WORKERS only together with
 OLLAMA_NUM_PARALLEL so a slot always stays free for the reply.
 """
 
@@ -20,7 +20,7 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-NOTICE_MAX_WORKERS = int(os.environ.get("ANI_NOTICE_MAX_WORKERS", "1"))
+NOTICE_MAX_WORKERS = int(os.environ.get("NACRE_NOTICE_MAX_WORKERS", "1"))
 
 
 @dataclass(frozen=True)

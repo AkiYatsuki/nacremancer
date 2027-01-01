@@ -34,38 +34,38 @@ from brain.memory import Memory  # noqa: E402
 from brain.system_one.notice import Context, MemoryState  # noqa: E402
 from config.models import LLM  # noqa: E402
 
-SCENE = "Ani, a 22-year-old goth woman, talking with the user late at night."
+SCENE = "The companion, talking with the user late at night."
 WITH_WHOM = "subj_user"
 
 CASES = [
     {
         "id": "repeat_name",
         "existing": ["User's name is Yuki."],
-        "dialogue": {"User": "my name is Yuki", "Ani": "I know, Yuki."},
+        "dialogue": {"User": "my name is Yuki", "Assistant": "I know, Yuki."},
         "expect_write": False,
     },
     {
         "id": "repeat_home",
         "existing": ["User lives in Berlin."],
-        "dialogue": {"User": "I live in Berlin, actually", "Ani": "cool city."},
+        "dialogue": {"User": "I live in Berlin, actually", "Assistant": "cool city."},
         "expect_write": False,
     },
     {
         "id": "repeat_pet",
         "existing": ["User has a cat named Mochi."],
-        "dialogue": {"User": "my cat is named Mochi", "Ani": "cute."},
+        "dialogue": {"User": "my cat is named Mochi", "Assistant": "cute."},
         "expect_write": False,
     },
     {
         "id": "new_pet",
         "existing": ["User has a cat named Mochi."],
-        "dialogue": {"User": "I adopted a dog named Rex", "Ani": "congrats."},
+        "dialogue": {"User": "I adopted a dog named Rex", "Assistant": "congrats."},
         "expect_write": True,
     },
     {
         "id": "contradict_city",
         "existing": ["User lives in Berlin."],
-        "dialogue": {"User": "actually I moved to Munich last month", "Ani": "oh!"},
+        "dialogue": {"User": "actually I moved to Munich last month", "Assistant": "oh!"},
         "expect_write": True,
     },
 ]

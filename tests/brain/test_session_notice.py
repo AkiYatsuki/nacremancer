@@ -50,7 +50,7 @@ class ContextRenderTest(unittest.TestCase):
         )
 
         self.assertEqual(
-            context.render_dialogue(), "User: older\nAni: reply\nUser: latest"
+            context.render_dialogue(), "User: older\nNova: reply\nUser: latest"
         )
 
     def test_state_carries_previous(self):

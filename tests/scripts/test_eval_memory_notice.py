@@ -12,7 +12,7 @@ def _assert_well_formed(samples: list[dict]) -> None:
         assert isinstance(sample["expected"], bool)
         assert isinstance(sample["category"], str) and sample["category"]
         dialogue = sample["dialogue"]
-        assert set(dialogue) == {"User", "Ani"}
+        assert set(dialogue) == {"User", "Assistant"}
         assert all(isinstance(text, str) and text.strip() for text in dialogue.values())
 
 

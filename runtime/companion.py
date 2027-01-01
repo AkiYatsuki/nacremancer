@@ -31,6 +31,7 @@ from brain.system_one.notice_worker import (
     NoticeWorker,
 )
 from config.models import LLM as CHAT_MODEL
+from persona import current_persona
 from relationship import Relationship
 from relationship.render import (
     ensure_identity,
@@ -49,9 +50,6 @@ from voice.playback import PlaybackWorker
 from voice.reply import Speaker
 
 logger = logging.getLogger(__name__)
-
-
-SCENE = "You are Ani, a 22-year-old goth woman, talking with the user"
 
 
 def _run_session_dream(db_path, *, since) -> list[dict]:
@@ -73,14 +71,14 @@ _FALSE = {"0", "false", "no", "off"}
 
 
 def ephemeral_session_enabled() -> bool:
-    """Whether this is a temporary session (``ANI_MEMORY_WRITE=0``).
+    """Whether this is a temporary session (``NACRE_MEMORY_WRITE=0``).
 
     Unset/blank or truthy defaults to a persistent session. A false value
     (``0``/``false``/``no``/``off``, e.g. from ``--env-file .env``) treats
     the session as temporary: it still reads long-term memory/relationship
     context, but writes neither memory, relationship, nor session continuity.
     """
-    raw = os.environ.get("ANI_MEMORY_WRITE", "").strip().lower()
+    raw = os.environ.get("NACRE_MEMORY_WRITE", "").strip().lower()
     return raw in _FALSE
 
 
@@ -88,7 +86,6 @@ def ephemeral_session_enabled() -> bool:
 # "your turn") only make sense against the turns they refer back to.
 NOTICE_ROUNDS = 3
 
-OWNER_SUBJECT_ID = "subj_ani"
 USER_SUBJECT_ID = "subj_user"
 USER_CHANNEL_ALIAS = "local"
 
@@ -143,11 +140,15 @@ def _with_relationship_context(
     messages: list[dict],
     *,
     target_id: str = USER_SUBJECT_ID,
-    owner_id: str = OWNER_SUBJECT_ID,
+    owner_id: str | None = None,
+    agent_name: str | None = None,
 ) -> list[dict]:
     """Attach the current relationship state as a non-authoritative instruction."""
     if relationship is None:
         return messages
+    persona = current_persona()
+    owner_id = owner_id or persona.subject_id
+    agent_name = agent_name or persona.name
     try:
         return inject_relationship_context(
             messages,
@@ -155,7 +156,9 @@ def _with_relationship_context(
                 relationship,
                 target_id=target_id,
                 owner_id=owner_id,
+                agent_name=agent_name,
             ),
+            agent_name=agent_name,
         )
     except Exception:  # context injection is best-effort
         logger.debug("relationship context injection failed", exc_info=True)
@@ -168,7 +171,8 @@ def build_notice_context(
     session: Session,
     relationship,
     target_id: str = USER_SUBJECT_ID,
-    owner_id: str = OWNER_SUBJECT_ID,
+    owner_id: str | None = None,
+    agent_name: str | None = None,
 ) -> Context:
     """Worker-side context: frozen turns plus the current scene / relationship.
 
@@ -178,6 +182,9 @@ def build_notice_context(
     boundary itself comes only from the frozen job: ``new_turn`` is this turn's
     extraction target and ``history`` is context only.
     """
+    persona = current_persona()
+    owner_id = owner_id or persona.subject_id
+    agent_name = agent_name or persona.name
     scene = session.scene()
     previous: dict[str, str] = {"scene": scene.description}
     if relationship is not None:
@@ -186,6 +193,7 @@ def build_notice_context(
                 relationship,
                 target_id=target_id,
                 owner_id=owner_id,
+                agent_name=agent_name,
             )
         except Exception:  # context render is best-effort
             logger.debug("relationship context unavailable for notice", exc_info=True)
@@ -206,7 +214,8 @@ def make_notice_runner(
     memory,
     relationship,
     target_id: str = USER_SUBJECT_ID,
-    owner_id: str = OWNER_SUBJECT_ID,
+    owner_id: str | None = None,
+    agent_name: str | None = None,
     ephemeral: bool = False,
     max_workers: int = NOTICE_MAX_WORKERS,
     notice_fn=notice,
@@ -217,6 +226,10 @@ def make_notice_runner(
     ``notice`` receives neither store, so no long-term state is written.
     """
 
+    persona = current_persona()
+    owner_id = owner_id or persona.subject_id
+    agent_name = agent_name or persona.name
+
     def run(job: NoticeJob, before_lane: Callable[[], None]) -> None:
         notice_fn(
             build_notice_context(
@@ -225,6 +238,7 @@ def make_notice_runner(
                 relationship=relationship,
                 target_id=target_id,
                 owner_id=owner_id,
+                agent_name=agent_name,
             ),
             memory=None if ephemeral else memory,
             session=session,
@@ -275,7 +289,7 @@ def _open_relationship(*, ensure_subjects: bool = True, read_only: bool = False)
     try:
         ensure_identity(
             relationship,
-            owner_id=OWNER_SUBJECT_ID,
+            owner_id=current_persona().subject_id,
             target_id=USER_SUBJECT_ID,
             platform=USER_CHANNEL_ALIAS,
             external_id=USER_SUBJECT_ID,
@@ -297,20 +311,23 @@ class Companion:
         speaker: Speaker,
         worker: NoticeWorker,
         target_id: str = USER_SUBJECT_ID,
-        owner_id: str = OWNER_SUBJECT_ID,
+        owner_id: str | None = None,
+        agent_name: str | None = None,
         notice_rounds: int = NOTICE_ROUNDS,
         ephemeral: bool = False,
         foreground: ForegroundActivity | None = None,
         session_started_at: datetime | None = None,
         dream_runner: Callable[..., list[dict]] | None = None,
     ) -> None:
+        persona = current_persona()
         self.session = session
         self.memory = memory
         self.relationship = relationship
         self.speaker = speaker
         self.worker = worker
         self.target_id = target_id
-        self.owner_id = owner_id
+        self.owner_id = owner_id or persona.subject_id
+        self.agent_name = agent_name or persona.name
         self.notice_rounds = notice_rounds
         self.ephemeral = ephemeral
         self.foreground = foreground or ForegroundActivity()
@@ -321,11 +338,12 @@ class Companion:
     def open(cls, *, ephemeral: bool | None = None) -> "Companion":
         """Build the real stores, session, speaker and notice worker.
 
-        ``ephemeral=None`` follows ``ANI_MEMORY_WRITE``; a false value makes
+        ``ephemeral=None`` follows ``NACRE_MEMORY_WRITE``; a false value makes
         this a temporary session that reads but never writes long-term stores.
         """
         if ephemeral is None:
             ephemeral = ephemeral_session_enabled()
+        persona = current_persona()
         now = datetime.now()
         started_at = now.astimezone(timezone.utc)
         period = period_for(now.hour)
@@ -345,7 +363,7 @@ class Companion:
             ),
             # Continue from where the last session left off, so feel/notice start
             # with the same situation the opening prompt describes.
-            scene_description=previous.scene or SCENE,
+            scene_description=previous.scene or persona.scene,
             who=USER_SUBJECT_ID,
         )
         logger.info(
@@ -369,7 +387,8 @@ class Companion:
                 memory=memory,
                 relationship=relationship,
                 target_id=USER_SUBJECT_ID,
-                owner_id=OWNER_SUBJECT_ID,
+                owner_id=persona.subject_id,
+                agent_name=persona.name,
                 ephemeral=ephemeral,
                 max_workers=NOTICE_MAX_WORKERS,
             ),
@@ -390,6 +409,8 @@ class Companion:
             relationship=relationship,
             speaker=speaker,
             worker=worker,
+            owner_id=persona.subject_id,
+            agent_name=persona.name,
             ephemeral=ephemeral,
             foreground=foreground,
             session_started_at=started_at,
@@ -401,7 +422,7 @@ class Companion:
 
     def opening(self) -> None:
         """Speak the first line of the session."""
-        print("Ani:", flush=True)
+        print(f"{self.agent_name}:", flush=True)
         self.foreground.interaction_started()
         try:
             prompt = _with_relationship_context(
@@ -409,6 +430,7 @@ class Companion:
                 self.session.messages,
                 target_id=self.target_id,
                 owner_id=self.owner_id,
+                agent_name=self.agent_name,
             )
             reply = self.speaker.speak(prompt, self.session.scene().description)
             self.session.add_assistant(reply)
@@ -445,7 +467,7 @@ class Companion:
                 except Exception:  # record creation is best-effort
                     logger.debug("relationship record creation failed", exc_info=True)
 
-            print("Ani:", flush=True)
+            print(f"{self.agent_name}:", flush=True)
             prompt = inject_current_time(
                 _with_relationship_context(
                     self.relationship,
@@ -457,6 +479,7 @@ class Companion:
                     ),
                     target_id=self.target_id,
                     owner_id=self.owner_id,
+                    agent_name=self.agent_name,
                 ),
                 now=now,
                 period=period_for(now.hour),

@@ -22,7 +22,7 @@ PERIOD = "deep night"
 # Directives measured to remove scene narration / invented shared past at
 # temperature 0.8 (issue #33). Keep them verbatim.
 OUTPUT_FORMAT_RULES = (
-    "Write only the words Ani says out loud, as direct dialogue to the user.",
+    "Write only the words Nova says out loud, as direct dialogue to the user.",
     "Do not use asterisks.",
     "Do not set a scene.",
     "Do not invent a shared past, a meeting story, or earlier conversations.",
@@ -105,11 +105,13 @@ def test_real_persona_declares_the_output_format_contract():
         assert rule in persona, rule
 
 
-def test_persona_composes_ani_core_and_chat_mode_only():
+def test_persona_composes_core_and_chat_mode_only():
     from pathlib import Path
 
-    core = Path("persona/ani-core.md").read_text(encoding="utf-8").strip()
-    chat_mode = Path("persona/chat-mode.md").read_text(encoding="utf-8").strip()
+    persona_dir = Path("personas/example")
+    core = (persona_dir / "core.md").read_text(encoding="utf-8").strip()
+    chat_mode = Path("prompts/chat-mode.md").read_text(encoding="utf-8").strip()
+    chat_mode = chat_mode.replace("{name}", "Nova")
     persona = load_persona()
 
     assert core in persona

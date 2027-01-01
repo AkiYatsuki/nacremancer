@@ -114,11 +114,11 @@ class BuildPromptTest(unittest.TestCase):
         prompt = build_memory_prompt(
             Context(
                 scene="Ani talking with the user",
-                dialogue={"User": "I play jazz", "Ani": "Nice"},
+                dialogue={"User": "I play jazz", "Nova": "Nice"},
             )
         )
         self.assertIn("Scene: Ani talking with the user", prompt)
-        self.assertIn("User: I play jazz\nAni: Nice", prompt)
+        self.assertIn("User: I play jazz\nNova: Nice", prompt)
 
     def test_contains_entity_attribution_rule(self):
         prompt = build_memory_prompt(

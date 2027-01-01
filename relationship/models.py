@@ -50,7 +50,7 @@ class Subject:
 
 @dataclass(frozen=True)
 class SubjectiveState:
-    """Ani's own dimensions; ``None`` means unknown, not neutral (§3.1)."""
+    """the persona's own dimensions; ``None`` means unknown, not neutral (§3.1)."""
 
     familiarity: float | None = None  # 0..1
     affinity: float | None = None  # -1..1
@@ -83,7 +83,7 @@ class RelationshipAssessment:
 
 @dataclass(frozen=True)
 class AttitudeEstimate:
-    """Ani's fallible estimate of how the target regards her (§4)."""
+    """the persona's fallible estimate of how the target regards the persona (§4)."""
 
     estimate: str  # ATTITUDE_ESTIMATES
     confidence: float | None = None
@@ -105,7 +105,7 @@ class RelationshipChange:
 
 @dataclass(frozen=True)
 class RelationshipRecord:
-    """The durable link from Ani to one target subject (§11)."""
+    """The durable link from the persona to one target subject (§11)."""
 
     id: str
     owner_id: str
