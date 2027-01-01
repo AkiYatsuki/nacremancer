@@ -11,10 +11,11 @@ tmp/
 # Private runtime data (memory, relationship, archives)
 data/
 
-# Private/local persona. Only personas/example is tracked as the skeleton.
-persona/
+# Private/local personas. Only personas/example is tracked as the skeleton.
 personas/*/
 !personas/example/
+# legacy single-persona location
+persona/
 
 # runtime debug traces (NACRE_DEBUG=1)
 logs/

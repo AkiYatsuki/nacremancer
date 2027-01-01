@@ -8,12 +8,12 @@ and users provide their own persona as a directory or a single Markdown file.
 Resolution order:
 1. ``path`` argument
 2. ``NACRE_PERSONA`` environment variable
-3. ``persona/`` in the repo root (the private/local persona, gitignored)
+3. ``personas/local/`` in the repo root (the private/local persona, gitignored)
 4. ``personas/example/`` (shipped skeleton)
 
 Directory contract (all files optional except one core file):
 
-    persona/
+    personas/local/
       persona.toml      # name = "Nova"; scene = "You are Nova, ..."
       core.md           # character profile (or persona.md)
       chat-mode.md      # optional override of prompts/chat-mode.md
@@ -36,7 +36,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 DEFAULT_PROMPTS_DIR = ROOT / "prompts"
-DEFAULT_PERSONA_DIR = ROOT / "persona"
+DEFAULT_PERSONA_DIR = ROOT / "personas" / "local"
 EXAMPLE_PERSONA_DIR = ROOT / "personas" / "example"
 PERSONA_ENV = "NACRE_PERSONA"
 

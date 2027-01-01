@@ -13,7 +13,7 @@ from persona import EXAMPLE_PERSONA_DIR, clear_cache
 
 @pytest.fixture(autouse=True)
 def _use_example_persona(monkeypatch):
-    """Make tests deterministic and independent of the private persona/ dir."""
+    """Make tests deterministic and independent of any local persona dir."""
     monkeypatch.setenv("NACRE_PERSONA", str(EXAMPLE_PERSONA_DIR))
     clear_cache()
     yield

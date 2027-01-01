@@ -11,7 +11,7 @@
 ```sh
 uv sync
 
-# 默认读取 persona/（本地私有角色）；没有 persona/ 时回退到 personas/example/
+# 默认读取 personas/local/（本地私有角色）；不存在时回退到 personas/example/
 uv run python chat.py
 
 # 显式指定人格目录或单文件
@@ -31,7 +31,7 @@ uv run python chat.py --ephemeral
 
 1. 命令行 `--persona PATH`（或显式调用 `persona.load_persona(path)`）
 2. 环境变量 `NACRE_PERSONA=/path/to/persona`
-3. 仓库根目录的 `persona/`（本地私有角色，已加入 `.gitignore`）
+3. 仓库内的 `personas/local/`（本地私有角色，已加入 `.gitignore`）
 4. `personas/example/`（仓库自带最小骨架）
 
 ### 目录格式（推荐）
@@ -39,11 +39,11 @@ uv run python chat.py --ephemeral
 把 `personas/example/` 复制一份即可：
 
 ```sh
-cp -r personas/example persona
+cp -r personas/example personas/local
 ```
 
 ```
-persona/
+personas/local/
   persona.toml      # 可选：name / scene
   core.md           # 必需：角色身份与性格档案（也接受 persona.md）
   chat-mode.md      # 可选：覆盖 prompts/chat-mode.md（对话输出契约）
@@ -102,7 +102,7 @@ scene: You are Nova, talking with the user
 | --- | --- |
 | `persona.py` / `prompts/` | persona 加载器与通用 chat/dream 契约 |
 | `personas/example/` | 最小示例 persona（公开骨架） |
-| `persona/` | 本地私有 persona（gitignored） |
+| `personas/local/` | 本地私有 persona（gitignored） |
 | `runtime/`、`session/`、`brain/`、`relationship/`、`voice/` | 运行时、会话、记忆/做梦、关系模型、语音 |
 | `scripts/` | 评测与检查脚本（`scripts/check` = import 检查 + 文档链接检查 + 全量 pytest） |
 
@@ -112,4 +112,4 @@ scene: You are Nova, talking with the user
 scripts/check
 ```
 
-测试只使用临时目录与示例 persona，不读写 `data/`，也不依赖私有的 `persona/` 目录。
+测试只使用临时目录与示例 persona，不读写 `data/`，也不依赖私有的 `personas/local/` 目录。

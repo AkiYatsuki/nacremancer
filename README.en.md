@@ -11,7 +11,7 @@ Requirements: Python 3.14. Dependencies are managed with `uv` (a plain virtualen
 ```sh
 uv sync
 
-# Uses persona/ (local private persona) by default; falls back to personas/example/
+# Uses personas/local/ (local private persona) by default; falls back to personas/example/
 uv run python chat.py
 
 # Explicitly select a persona directory or single file
@@ -31,7 +31,7 @@ Persona profiles are separate from the engine. You only need to provide a charac
 
 1. CLI `--persona PATH` (or an explicit `persona.load_persona(path)` call)
 2. Environment variable `NACRE_PERSONA=/path/to/persona`
-3. `persona/` in the repo root (local private persona, gitignored)
+3. `personas/local/` inside the repo (local private persona, gitignored)
 4. `personas/example/` (minimal skeleton shipped with the repo)
 
 ### Directory Format (Recommended)
@@ -39,11 +39,11 @@ Persona profiles are separate from the engine. You only need to provide a charac
 Copy `personas/example/` and edit it:
 
 ```sh
-cp -r personas/example persona
+cp -r personas/example personas/local
 ```
 
 ```
-persona/
+personas/local/
   persona.toml      # optional: name / scene
   core.md           # required: character identity and profile (persona.md also accepted)
   chat-mode.md      # optional: overrides prompts/chat-mode.md (chat output contract)
@@ -102,7 +102,7 @@ For runtime chat, `messages[0]` is composed of `core.md` + `chat-mode.md`; dream
 | --- | --- |
 | `persona.py` / `prompts/` | Persona loader and generic chat/dream contracts |
 | `personas/example/` | Minimal example persona (public skeleton) |
-| `persona/` | Local private persona (gitignored) |
+| `personas/local/` | Local private persona (gitignored) |
 | `runtime/`, `session/`, `brain/`, `relationship/`, `voice/` | Runtime, session, memory/dreaming, relationship model, voice |
 | `scripts/` | Evaluation and check scripts (`scripts/check` = import check + doc link check + full pytest) |
 
@@ -112,4 +112,4 @@ For runtime chat, `messages[0]` is composed of `core.md` + `chat-mode.md`; dream
 scripts/check
 ```
 
-Tests use only temporary directories and the example persona; they never read or write `data/` and do not depend on the private `persona/` directory.
+Tests use only temporary directories and the example persona; they never read or write `data/` and do not depend on the private `personas/local/` directory.
