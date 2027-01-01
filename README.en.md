@@ -27,6 +27,30 @@ Configure models and providers in `config/models.py`; put secrets in `.env` (git
 
 Persona profiles are separate from the engine. You only need to provide a character profile; the engine supplies the generic chat/dreaming contracts.
 
+### Quick Creation (Setup Wizard)
+
+Run the interactive wizard and answer a few prompts (name, brief identity, likes, etc.):
+
+```sh
+uv run python scripts/setup_wizard.py
+```
+
+It writes `persona.toml` + `core.md` into `personas/local/` (the default slot) or `personas/<name>/`, then prints the next command to run.
+Non-interactive mode is also available:
+
+```sh
+uv run python scripts/setup_wizard.py --non-interactive \
+  --name Mira --path personas/mira --identity "24, curious and calm."
+```
+
+### Multiple Personas
+
+`personas/local/` is just the default private slot. You can keep multiple sibling directories under `personas/` (all gitignored), such as `personas/local/`, `personas/mira/`, and `personas/atlas/`, then select one with `--persona` or `NACRE_PERSONA`:
+
+```sh
+uv run python chat.py --persona personas/mira
+```
+
 ### Resolution Order
 
 1. CLI `--persona PATH` (or an explicit `persona.load_persona(path)` call)

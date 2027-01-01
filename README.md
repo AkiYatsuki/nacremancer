@@ -27,6 +27,30 @@ uv run python chat.py --ephemeral
 
 人格档案与引擎分离。用户只需要提供一个角色档案，其余通用对话/做梦契约由引擎提供。
 
+### 快速创建（Setup Wizard）
+
+运行交互式向导，按提示填写角色名、简介、喜好等字段：
+
+```sh
+uv run python scripts/setup_wizard.py
+```
+
+向导会在 `personas/local/`（默认槽位）或 `personas/<name>/` 下生成 `persona.toml` + `core.md`，并打印下一步启动命令。
+也支持非交互模式：
+
+```sh
+uv run python scripts/setup_wizard.py --non-interactive \
+  --name Mira --path personas/mira --identity "24, curious and calm."
+```
+
+### 多个 persona
+
+`personas/local/` 只是默认私有槽位；你可以在 `personas/` 下放多个平级目录（均被 `.gitignore` 忽略），例如 `personas/local/`、`personas/mira/`、`personas/atlas/`，再用 `--persona` 或 `NACRE_PERSONA` 选择：
+
+```sh
+uv run python chat.py --persona personas/mira
+```
+
 ### 解析顺序
 
 1. 命令行 `--persona PATH`（或显式调用 `persona.load_persona(path)`）
