@@ -1,5 +1,9 @@
 .DS_Store
 __pycache__/
+.pytest_cache/
+
+# Local agent session state (Delta threads, org id, clones)
+.delta/
 *.py[cod]
 *.egg-info/
 .venv/
