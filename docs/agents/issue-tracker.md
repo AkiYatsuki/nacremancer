@@ -1,6 +1,6 @@
 # Issue tracker: GitHub
 
-Issues and specs for this repo live as GitHub issues in `AkiYatsuki/ani-forge`. Use the `gh` CLI for all operations.
+Issues and specs for this repo live as GitHub issues in `AkiYatsuki/nacremancer`. Use the `gh` CLI for all operations.
 
 ## Conventions
 
